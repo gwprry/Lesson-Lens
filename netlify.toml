@@ -1,0 +1,10 @@
+# Plain static site: no build step, publish this folder as-is.
+[build]
+  publish = "."
+  command = ""
+
+# Always fetch the newest service worker so updates reach installed copies.
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
