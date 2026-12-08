@@ -20,3 +20,7 @@ The camera only works over HTTPS (or on `localhost`). Host this folder on any st
 phone/tablet, then "Add to Home Screen". No build step, no server code.
 
 To try it on a computer: in this folder run `python3 -m http.server 8000` and open http://localhost:8000.
+
+## Publishing
+This repository is linked to Netlify. Every push to `main` goes live automatically; there is no build step.
+After changing app files, bump the `CACHE` name in `sw.js` so installed copies pick up the update.
