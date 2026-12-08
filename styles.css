@@ -79,7 +79,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 20px 16px 40px; }
   :root { --tabbar-h: 68px; }
   .topnav { display: none; }
   .hide-phone { display: none !important; }
-  .tabbar { display: grid; grid-template-columns: 1fr 1fr 1fr; position: fixed; left: 0; right: 0; bottom: 0; z-index: 25;
+  .tabbar { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; position: fixed; left: 0; right: 0; bottom: 0; z-index: 25;
     height: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
     background: color-mix(in srgb, var(--surface) 90%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--line); }
   .tabbar a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--text-3); font-size: .72rem; font-weight: 650; }
@@ -595,3 +595,52 @@ body[data-view="live"]:has(.stage) main { padding: 0; max-width: none; }
 .icon-pick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; max-width: none; padding: 0; }
 .icon-pick:focus-within .icon-prev { outline: 2px solid var(--primary); outline-offset: 2px; }
 #classSize { max-width: 140px; }
+
+/* ---------- Lesson plans ---------- */
+.plan-layout { display: grid; gap: 16px; }
+@media (min-width: 980px) { .plan-layout { grid-template-columns: minmax(0, 1fr) 400px; align-items: start; } .plan-side { position: sticky; top: 76px; } }
+.plan-side .stats-row { grid-template-columns: 1fr 1fr; }
+.plan-side .stat .v { font-size: 1.6rem; }
+.phases { display: grid; gap: 10px; }
+.phase { padding: 12px 14px; border-left: 6px solid var(--c); display: grid; gap: 10px; margin: 0; }
+.ph-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ph-ico { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: color-mix(in srgb, var(--c) 16%, var(--surface)); color: var(--c); flex: none; }
+.ph-ico svg.i { width: 22px; height: 22px; }
+.ph-cat { flex: 1 1 200px; min-width: 0; font-weight: 700; }
+.ph-when { font-variant-numeric: tabular-nums; color: var(--text-2); font-weight: 700; font-size: .9rem; }
+.ph-tools { display: flex; gap: 2px; margin-left: auto; }
+.ph-tools .x { color: var(--text-2); }
+.ph-tools .x[data-rm] { color: var(--danger, #c0392b); }
+.ph-tools .x:disabled { opacity: .3; }
+.ph-nums { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: end; }
+.stepper { display: grid; grid-template-columns: 40px 64px 40px; grid-template-rows: auto 40px; gap: 4px; }
+.stepper .st-lbl { grid-column: 1 / -1; font-size: .78rem; font-weight: 700; color: var(--text-2); }
+.stepper button { border: 1.5px solid var(--line); background: var(--surface); color: var(--text); border-radius: 10px; font: inherit; font-size: 1.2rem; font-weight: 700; cursor: pointer; }
+.stepper input { text-align: center; padding: 6px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ph-strat { flex: 1 1 220px; }
+.ph-strat .strat-select { margin: 0; width: 100%; padding: 9px 10px; }
+.ph-note { width: 100%; }
+.add-phase h3 { margin: 0 0 10px; }
+.chips-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 99px; border: 1.5px solid color-mix(in srgb, var(--c) 55%, var(--line)); background: color-mix(in srgb, var(--c) 10%, var(--surface)); color: var(--text); font: inherit; font-weight: 700; font-size: .88rem; cursor: pointer; }
+.chip-btn svg.i { color: var(--c); }
+.plan-actions { display: flex; gap: 8px; padding: 0 16px 14px; }
+.plan-actions .btn { flex: 1; justify-content: center; }
+.pbar-wrap { display: flex; align-items: center; gap: 10px; margin: 18px 0 4px; }
+.pbar-lbl { flex: none; width: 78px; font-size: .82rem; font-weight: 700; color: var(--text-2); }
+.pbar { position: relative; flex: 1; height: 26px; border-radius: 8px; background: var(--surface-2); }
+.pbar i { position: absolute; top: 0; bottom: 0; border-right: 2px solid var(--surface); }
+.pbar i:first-child { border-radius: 8px 0 0 8px; }
+.pbar .ptick { position: absolute; top: -9px; width: 3px; height: 8px; margin-left: -1.5px; border-radius: 2px; background: var(--text); }
+.pbar-axis { display: flex; justify-content: space-between; font-size: .75rem; color: var(--text-3, var(--text-2)); }
+.pbar-axis.indent { margin-left: 88px; }
+.pva .up, .pva .down { font-weight: 750; font-variant-numeric: tabular-nums; }
+.pva td:nth-child(n+2) { font-variant-numeric: tabular-nums; }
+.plan-strip { display: none; }
+@media (max-width: 979px) {
+  .plan-strip { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; position: fixed; left: 8px; right: 8px; z-index: 24;
+    bottom: calc(var(--tabbar-h, 0px) + env(safe-area-inset-bottom) + 8px); padding: 8px 12px; border-radius: 14px;
+    background: var(--console); color: var(--console-text); font-size: .82rem; box-shadow: var(--shadow-lg); }
+  .plan-strip .warn b { color: var(--accent-2); }
+  body[data-view="plan"] main { padding-bottom: 80px; }
+}

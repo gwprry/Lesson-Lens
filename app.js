@@ -303,7 +303,7 @@ async function route() {
   window.scrollTo(0, 0);
   const view = parts[0] || 'home';
   document.body.dataset.view = view;
-  $$('[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === view || (a.dataset.nav === 'home' && ['lesson', 'compare'].includes(view))));
+  $$('[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === view || (a.dataset.nav === 'home' && ['lesson', 'compare'].includes(view)) || (a.dataset.nav === 'plans' && view === 'plan')));
   try {
     if (!parts.length) return await viewHome();
     if (parts[0] === 'new') return viewNew();
@@ -312,6 +312,8 @@ async function route() {
     if (parts[0] === 'lesson') return await viewLesson(parts[1]);
     if (parts[0] === 'compare') return await viewCompare((params.get('ids') || '').split(',').filter(Boolean));
     if (parts[0] === 'settings') return viewSettings();
+    if (parts[0] === 'plans') return viewPlans();
+    if (parts[0] === 'plan') return viewPlan(parts[1]);
     app().innerHTML = `<p>Page not found. <a href="#/">Go home</a></p>`;
   } catch (e) {
     console.error(e);
@@ -410,19 +412,20 @@ const modeInfoHTML = m => `<div class="mode-info"><p><b>Best for:</b> ${esc(m.be
 
 // ---------- New observation ----------
 function viewNew() {
+  const fromPlan = getPlan(new URLSearchParams(location.hash.split('?')[1] || '').get('plan'));
   const today = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
   const canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
   app().innerHTML = `
-    <section class="page-head"><div><h1>New observation</h1><p class="sub">Add a few details, then choose how you'll observe.</p></div></section>
+    <section class="page-head"><div><h1>New observation</h1><p class="sub">${fromPlan ? `From your plan <b>${esc(fromPlan.title)}</b>. Results will show plan against what happened.` : "Add a few details, then choose how you'll observe."}</p></div></section>
     <form id="newForm">
      <div class="card">
       <h2 class="card-title">Lesson details</h2>
       <div class="grid2">
-        <div class="field"><label for="title">Lesson name</label><input type="text" id="title" value="Lesson, ${esc(today)}" required></div>
+        <div class="field"><label for="title">Lesson name</label><input type="text" id="title" value="${fromPlan ? esc(fromPlan.title) : `Lesson, ${esc(today)}`}" required></div>
         <div class="field"><label for="teacher">Teacher</label><input type="text" id="teacher" placeholder="Optional"></div>
-        <div class="field"><label for="group">Class / year group</label><input type="text" id="group" placeholder="e.g. 9X2"></div>
-        <div class="field"><label for="subject">Subject</label><input type="text" id="subject" placeholder="e.g. Maths"></div>
-        <div class="field"><label for="classSize">Students in class</label><input type="number" id="classSize" min="1" max="60" inputmode="numeric" value="${+localStorage.getItem('obs.classSize') || DEFAULT_CLASS_SIZE}"></div>
+        <div class="field"><label for="group">Class / year group</label><input type="text" id="group" placeholder="e.g. 9X2" value="${esc(fromPlan?.group || '')}"></div>
+        <div class="field"><label for="subject">Subject</label><input type="text" id="subject" placeholder="e.g. Maths" value="${esc(fromPlan?.subject || '')}"></div>
+        <div class="field"><label for="classSize">Students in class</label><input type="number" id="classSize" min="1" max="60" inputmode="numeric" value="${fromPlan ? classSizeOf(fromPlan) : (+localStorage.getItem('obs.classSize') || DEFAULT_CLASS_SIZE)}"></div>
       </div>
      </div>
      <div class="card">
@@ -468,6 +471,7 @@ function viewNew() {
       mode, facing: $('#cam').value, observer: mode === 'self' ? $('#teacher').value.trim() : $('#observer').value.trim(), media: mode === 'record' ? 'video' : mode === 'audio' ? 'audio' : null, duration: 0, segments: [], marks: [], cats: loadCats(),
       hasVideo: false, status: mode === 'file' ? 'done' : 'draft',
     };
+    if (fromPlan) { lesson.plan = JSON.parse(JSON.stringify({ title: fromPlan.title, classSize: fromPlan.classSize, cats: fromPlan.cats, phases: fromPlan.phases })); lesson.planId = fromPlan.id; }
     if (mode === 'file') {
       toast('Saving video to this device…', 4000);
       await DB.putChunk(lesson.id, 0, file);
@@ -956,6 +960,7 @@ async function viewLesson(id) {
     <p class="muted small">Teacher talk counts: ${esc(talkNames)}. Change this in Settings.</p>
     <div class="card"><h2 class="card-title">Lesson timeline</h2>${legendHTML(timed)}${timelineHTML(lesson)}</div>
     ${splitHTML(lesson, m)}
+    ${planVsActualHTML(lesson, m)}
     <h2>Time by activity</h2>
     <div class="card">${hbarsSVG(barRows, maxPct, { label: 'Time by activity' })}</div>
     <h2>Counted events</h2>
@@ -1120,6 +1125,184 @@ function cfuCompareHTML(lessons, label) {
       <div class="stack-cfu">${stacked}</div></div>`;
 }
 
+
+// ---------- Lesson plans ----------
+// A plan is the lesson laid out as timed phases, using the same buttons the app measures,
+// with the number of checks for understanding planned in each phase. Plans live in localStorage (they are small).
+const loadPlans = () => { try { const p = JSON.parse(localStorage.getItem('obs.plans')); return Array.isArray(p) ? p : []; } catch (e) { return []; } };
+const savePlans = ps => localStorage.setItem('obs.plans', JSON.stringify(ps));
+const getPlan = id => loadPlans().find(p => p.id === id);
+function putPlan(plan) { const ps = loadPlans(); const i = ps.findIndex(p => p.id === plan.id); plan.updatedAt = Date.now(); if (i >= 0) ps[i] = plan; else ps.unshift(plan); savePlans(ps); }
+function newPlan() {
+  const cats = loadCats(); const has = id => cats.some(c => c.id === id && c.kind === 'timed');
+  const starter = [['entry', 5, 0], ['explain', 8, 1], ['model', 6, 1], ['question', 6, 2], ['scan', 15, 2], ['transition', 3, 0]].filter(x => has(x[0]));
+  return { id: uid(), createdAt: Date.now(), title: 'New lesson plan', teacher: '', group: '', subject: '', classSize: +localStorage.getItem('obs.classSize') || DEFAULT_CLASS_SIZE,
+    cats, phases: starter.map(([cat, min, checks]) => ({ cat, min, checks, strategy: '', note: '' })) };
+}
+const planCat = (plan, id) => plan.cats.find(c => c.id === id) || loadCats().find(c => c.id === id) || { id, name: id, short: id, kind: 'timed' };
+// Planned figures. Checks are assumed to be spread evenly through their phase.
+function planMetrics(plan) {
+  const n = classSizeOf(plan); let t = 0, talk = 0, work = 0, visSum = 0, nVis = 0, clear = 0;
+  const by = {}, ticks = [], blocks = [];
+  for (const ph of plan.phases) {
+    const d = Math.max(0, +ph.min || 0) * 60, c = planCat(plan, ph.cat), k = Math.max(0, Math.round(+ph.checks || 0));
+    by[ph.cat] = (by[ph.cat] || 0) + d; if (c.talk) talk += d; if (c.work) work += d;
+    blocks.push({ c, start: t, end: t + d });
+    for (let i = 0; i < k; i++) ticks.push(t + d * (i + 0.5) / k);
+    const st = stratOf(ph.strategy); if (st && k) { const v = cfuVisibility(st, n); visSum += v.vis * k; nVis += k; clear += v.reached * st.q * k; }
+    t += d;
+  }
+  const pts = [0, ...ticks, t]; let gap = 0, gapFrom = 0;
+  for (let i = 1; i < pts.length; i++) if (pts[i] - pts[i - 1] > gap) { gap = pts[i] - pts[i - 1]; gapFrom = pts[i - 1]; }
+  const checks = ticks.length;
+  return { D: t, by, blocks, ticks, talkPct: t ? talk / t : 0, workPct: t ? work / t : 0, checks, perHour: t ? checks / (t / 3600) : 0,
+    gap: t ? gap : null, gapFrom, visibility: nVis ? visSum / nVis : null, clearPerStudent: nVis ? clear / n : null, unplannedKind: checks - nVis };
+}
+// A bar of activity blocks on a time scale, with check ticks above it.
+function blocksBarHTML(blocks, ticks, scale, label) {
+  const L = x => (100 * x / (scale || 1)).toFixed(2) + '%';
+  return `<div class="pbar-wrap">${label ? `<span class="pbar-lbl">${esc(label)}</span>` : ''}<div class="pbar">
+    ${blocks.filter(b => b.end > b.start).map(b => `<i style="left:${L(b.start)};width:${L(b.end - b.start)};background:${colorOf(b.c)}" data-tip="${esc(b.c.name)}: ${fmtClock(b.start)}–${fmtClock(b.end)}"></i>`).join('')}
+    ${ticks.map(x => `<b class="ptick" style="left:${L(x)}" data-tip="Check for understanding at ${fmtClock(x)}"></b>`).join('')}</div></div>`;
+}
+function planSummaryHTML(plan) {
+  const pm = planMetrics(plan);
+  const gapWarn = pm.gap != null && pm.gap >= 15 * 60;
+  const timed = plan.cats.filter(c => c.kind === 'timed' && pm.by[c.id]);
+  return `<div class="stats-row plan-stats">
+      <div class="stat"><div class="k">${svgIcon('clock')} Lesson length</div><div class="v">${fmtDur(pm.D)}</div></div>
+      <div class="stat accent"><div class="k">${svgIcon('megaphone')} Teacher talk</div><div class="v">${pct(pm.talkPct)}</div><div class="meter"><i style="width:${(pm.talkPct * 100).toFixed(1)}%"></i></div></div>
+      <div class="stat"><div class="k">${svgIcon('pencil')} Students working</div><div class="v">${pct(pm.workPct)}</div></div>
+      <div class="stat"><div class="k">${svgIcon('check')} Checks per hour</div><div class="v">${fmtRate(pm.perHour)}</div><div class="small muted">${pm.checks} planned</div></div>
+      <div class="stat${gapWarn ? ' warn' : ''}"><div class="k">${svgIcon('hourglass')} Longest gap</div><div class="v">${pm.gap == null ? '–' : fmtDur(pm.gap)}</div>${gapWarn ? `<div class="small">No check from ${fmtClock(pm.gapFrom)} to ${fmtClock(pm.gapFrom + pm.gap)}</div>` : ''}</div>
+      <div class="stat"><div class="k">${svgIcon('eye')} Class visibility per check</div><div class="v">${pm.visibility == null ? '–' : Math.round(pm.visibility) + '%'}</div>${pm.unplannedKind > 0 ? `<div class="small muted">${pm.unplannedKind} check${pm.unplannedKind === 1 ? '' : 's'} with no strategy chosen</div>` : ''}</div>
+    </div>
+    <div class="card"><h2 class="card-title">Lesson shape</h2>${legendHTML(timed)}${blocksBarHTML(pm.blocks, pm.ticks, pm.D)}
+      <div class="pbar-axis"><span>0:00</span><span>${fmtClock(pm.D)}</span></div><p class="small muted" style="margin:6px 0 0">Marks above the bar are the planned checks for understanding.</p></div>`;
+}
+
+const planStripHTML = plan => { const pm = planMetrics(plan);
+  return `<span><b>${fmtDur(pm.D)}</b></span><span>Talk <b>${pct(pm.talkPct)}</b></span><span>Working <b>${pct(pm.workPct)}</b></span><span>Checks <b>${fmtRate(pm.perHour)}/h</b></span><span class="${pm.gap >= 900 ? 'warn' : ''}">Gap <b>${pm.gap == null ? '–' : fmtDur(pm.gap)}</b></span>`; };
+function viewPlans() {
+  const plans = loadPlans().sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+  app().innerHTML = `
+    <section class="page-head"><div><h1>Lesson plans</h1><p class="sub">Plan a lesson with the same measures the app records, then observe it and see plan against what happened.</p></div>
+      <button class="btn primary big" id="newPlanBtn">${svgIcon('plus')} New plan</button></section>
+    ${plans.length ? `<div class="lesson-grid">${plans.map(p => { const pm = planMetrics(p);
+      return `<article class="lesson-card"><a class="lc-main" href="#/plan/${p.id}">
+        <div class="lc-head"><h3>${esc(p.title)}</h3></div>
+        <div class="lc-meta">${[p.group, p.subject, `${p.phases.length} phase${p.phases.length === 1 ? '' : 's'}`].filter(Boolean).map(esc).join(' · ')}</div>
+        <div class="minibar">${pm.blocks.filter(b => b.end > b.start).map(b => `<i style="left:${(100 * b.start / (pm.D || 1)).toFixed(2)}%;width:${(100 * (b.end - b.start) / (pm.D || 1)).toFixed(2)}%;background:${colorOf(b.c)}"></i>`).join('')}</div>
+        <div class="lc-stats"><div><span>Length</span><b>${fmtDur(pm.D)}</b></div><div><span>Teacher talk</span><b>${pct(pm.talkPct)}</b></div><div><span>Checks/hour</span><b>${fmtRate(pm.perHour)}</b></div></div></a>
+        <div class="plan-actions"><a class="btn small-btn" href="#/plan/${p.id}">Edit</a><a class="btn primary small-btn" href="#/new?plan=${p.id}">Observe</a></div></article>`; }).join('')}</div>`
+    : `<div class="empty-state"><img src="logo-mark.svg" alt="" width="96" height="96"><h2>Plan your first lesson</h2>
+        <p>Lay the lesson out as phases: Do Now, explanation, modelling, independent work and so on. Add the checks for understanding you plan in each phase. You'll see teacher talk, students working, checks per hour and the longest gap without a check as you go.</p></div>`}`;
+  $('#newPlanBtn').onclick = () => { const p = newPlan(); putPlan(p); location.hash = `#/plan/${p.id}`; };
+}
+
+function viewPlan(id) {
+  const plan = getPlan(id);
+  if (!plan) { app().innerHTML = `<p>Plan not found. <a href="#/plans">Back to plans</a></p>`; return; }
+  const timedCats = () => { const cur = loadCats().filter(c => c.kind === 'timed'); const ids = new Set(cur.map(c => c.id));
+    return [...cur, ...plan.cats.filter(c => c.kind === 'timed' && !ids.has(c.id) && plan.phases.some(ph => ph.cat === c.id))]; };
+  // Keep the plan's own button list in step with Settings, so colours match what will be recorded.
+  plan.cats = withSlots([...timedCats(), ...loadCats().filter(c => c.kind === 'count')]);
+  const save = () => putPlan(plan);
+  const refresh = () => { $('#planSummary').innerHTML = planSummaryHTML(plan); $('#planStrip').innerHTML = planStripHTML(plan); let t = 0; plan.phases.forEach((ph, i) => { const el = $(`[data-when="${i}"]`); if (el) el.textContent = `${fmtClock(t)}–${fmtClock(t + (+ph.min || 0) * 60)}`; t += (+ph.min || 0) * 60; }); };
+  const render = () => {
+    const cats = timedCats();
+    let t = 0;
+    app().innerHTML = `
+      <section class="page-head"><div><a class="back" href="#/plans">← Plans</a><h1>${esc(plan.title)}</h1><p class="sub">Saved automatically on this device.</p></div>
+        <div class="row"><a class="btn primary big" href="#/new?plan=${plan.id}">${svgIcon('play')} Observe this lesson</a></div></section>
+      <div class="plan-layout">
+        <div>
+          <div class="card"><h2 class="card-title">Lesson details</h2><div class="grid2">
+            <div class="field"><label for="pTitle">Lesson name</label><input type="text" id="pTitle" data-pf="title" value="${esc(plan.title)}"></div>
+            <div class="field"><label for="pGroup">Class / year group</label><input type="text" id="pGroup" data-pf="group" value="${esc(plan.group || '')}" placeholder="e.g. 9X2"></div>
+            <div class="field"><label for="pSubject">Subject</label><input type="text" id="pSubject" data-pf="subject" value="${esc(plan.subject || '')}" placeholder="e.g. Maths"></div>
+            <div class="field"><label for="pSize">Students in class</label><input type="number" id="pSize" data-pf="classSize" min="1" max="60" value="${classSizeOf(plan)}"></div>
+          </div></div>
+          <h2>Phases</h2>
+          <div class="phases">${plan.phases.map((ph, i) => { const c = planCat(plan, ph.cat); const when = `${fmtClock(t)}–${fmtClock(t + (+ph.min || 0) * 60)}`; t += (+ph.min || 0) * 60;
+            return `<div class="phase card" style="--c:${colorOf(c)}" data-i="${i}">
+              <div class="ph-top"><span class="ph-ico">${catIco(c)}</span>
+                <select class="ph-cat" data-f="cat" aria-label="Activity">${cats.map(k => `<option value="${k.id}" ${k.id === ph.cat ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}</select>
+                <span class="ph-when" data-when="${i}">${when}</span>
+                <span class="ph-tools"><button class="x" data-up="${i}" aria-label="Move up" ${i ? '' : 'disabled'}>↑</button><button class="x" data-down="${i}" aria-label="Move down" ${i < plan.phases.length - 1 ? '' : 'disabled'}>↓</button><button class="x" data-rm="${i}" aria-label="Remove phase">✕</button></span></div>
+              <div class="ph-nums">
+                <div class="stepper"><span class="st-lbl">Minutes</span><button type="button" data-step="min:-1:${i}" aria-label="One minute less">−</button><input type="number" data-f="min" min="0" max="120" inputmode="numeric" value="${+ph.min || 0}" aria-label="Minutes"><button type="button" data-step="min:1:${i}" aria-label="One minute more">＋</button></div>
+                <div class="stepper"><span class="st-lbl">Checks for understanding</span><button type="button" data-step="checks:-1:${i}" aria-label="One check less">−</button><input type="number" data-f="checks" min="0" max="30" inputmode="numeric" value="${+ph.checks || 0}" aria-label="Checks for understanding"><button type="button" data-step="checks:1:${i}" aria-label="One check more">＋</button></div>
+                <div class="ph-strat" ${+ph.checks ? '' : 'hidden'}>${strategySelectHTML(ph.strategy, 'data-f="strategy"').replace('Choose which kind…', 'How will you check?')}</div>
+              </div>
+              <input type="text" class="ph-note" data-f="note" value="${esc(ph.note || '')}" placeholder="What happens in this phase?">
+            </div>`; }).join('')}</div>
+          <div class="card add-phase"><h3>Add a phase</h3><div class="chips-row">${cats.map(k => `<button type="button" class="chip-btn" data-add="${k.id}" style="--c:${colorOf(k)}">${catIco(k)} ${esc(k.short || k.name)}</button>`).join('')}</div></div>
+          <div class="row" style="margin-top:14px"><button class="btn" id="dupPlan">Copy plan</button><button class="btn danger" id="delPlan">Delete plan</button></div>
+        </div>
+        <aside class="plan-side" id="planSummary">${planSummaryHTML(plan)}</aside>
+      </div>
+      <div class="plan-strip" id="planStrip" aria-live="polite">${planStripHTML(plan)}</div>`;
+  };
+  render();
+  const phaseOf = el => plan.phases[+el.closest('.phase').dataset.i];
+  app().oninput = e => {
+    const f = e.target.dataset.pf; if (f) { plan[f] = f === 'classSize' ? Math.max(1, Math.min(60, +e.target.value || DEFAULT_CLASS_SIZE)) : e.target.value; if (f === 'title') $('h1').textContent = e.target.value || 'Lesson plan'; save(); refresh(); return; }
+    const pf = e.target.dataset.f; if (!pf || !e.target.closest('.phase')) return;
+    const ph = phaseOf(e.target);
+    if (pf === 'min' || pf === 'checks') { ph[pf] = Math.max(0, +e.target.value || 0); e.target.closest('.phase').querySelector('.ph-strat').hidden = !+ph.checks; }
+    else if (pf === 'note') ph.note = e.target.value;
+    save(); refresh();
+  };
+  app().onchange = e => {
+    const pf = e.target.dataset.f; if (!pf || !e.target.closest('.phase')) return;
+    const ph = phaseOf(e.target);
+    if (pf === 'cat') { ph.cat = e.target.value; save(); render(); }
+    else if (pf === 'strategy') { ph.strategy = e.target.value; save(); refresh(); }
+  };
+  app().onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.step) { const [f, d, i] = b.dataset.step.split(':'); const ph = plan.phases[+i]; ph[f] = Math.max(0, (+ph[f] || 0) + +d);
+      const ph_el = b.closest('.phase'); ph_el.querySelector(`[data-f="${f}"]`).value = ph[f]; ph_el.querySelector('.ph-strat').hidden = !+ph.checks; save(); refresh(); return; }
+    if (b.dataset.add) { plan.phases.push({ cat: b.dataset.add, min: 5, checks: 0, strategy: '', note: '' }); save(); render(); const last = $$('.phase').pop(); last && last.scrollIntoView({ block: 'center' }); return; }
+    const move = (i, j) => { const [x] = plan.phases.splice(i, 1); plan.phases.splice(j, 0, x); save(); render(); };
+    if (b.dataset.up) return move(+b.dataset.up, +b.dataset.up - 1);
+    if (b.dataset.down) return move(+b.dataset.down, +b.dataset.down + 1);
+    if (b.dataset.rm) { plan.phases.splice(+b.dataset.rm, 1); save(); render(); return; }
+    if (b.id === 'dupPlan') { const c = JSON.parse(JSON.stringify(plan)); c.id = uid(); c.createdAt = Date.now(); c.title = plan.title + ' (copy)'; putPlan(c); location.hash = `#/plan/${c.id}`; return; }
+    if (b.id === 'delPlan') { if (!confirm(`Delete the plan "${plan.title}"? Lessons already observed from it keep their copy.`)) return; savePlans(loadPlans().filter(p => p.id !== plan.id)); location.hash = '#/plans'; }
+  };
+  teardown = () => { app().oninput = app().onchange = app().onclick = null; };
+}
+
+// Results: what was planned against what happened.
+function planVsActualHTML(lesson, m) {
+  const plan = lesson.plan; if (!plan || !plan.phases || !plan.phases.length) return '';
+  const pm = planMetrics(plan), st = cfuStats(lesson);
+  const scale = Math.max(pm.D, m.D) || 1;
+  const actualBlocks = lesson.segments.map(s => ({ c: lesson.cats.find(k => k.id === s.cat) || planCat(plan, s.cat), start: s.start, end: Math.min(s.end ?? m.D, m.D) }));
+  const actualTicks = lesson.marks.filter(k => k.cat === 'cfu' && k.t != null).map(k => k.t);
+  const ids = [...new Set([...plan.phases.map(p => p.cat), ...lesson.cats.filter(c => c.kind === 'timed' && m.by[c.id]?.sec).map(c => c.id)])];
+  const diff = (a, b, f) => { const d = b - a; return Math.abs(d) < 1e-9 ? '<span class="muted">same</span>' : `<span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : '−'}${f(Math.abs(d))}</span>`; };
+  const dur = x => fmtDur(x), pp = x => Math.round(x * 100) + ' pts', num = x => (Math.round(x * 10) / 10).toString();
+  const row = (label, a, b, fa, fd) => `<tr><td>${label}</td><td>${fa(a)}</td><td>${fa(b)}</td><td>${fd ? diff(a, b, fd) : ''}</td></tr>`;
+  return `<h2>Plan against what happened</h2>
+    <div class="card"><h2 class="card-title">Lesson shape</h2>
+      ${blocksBarHTML(pm.blocks, pm.ticks, scale, 'Planned')}${blocksBarHTML(actualBlocks, actualTicks, scale, 'Happened')}
+      <div class="pbar-axis indent"><span>0:00</span><span>${fmtClock(scale)}</span></div>
+      <p class="small muted" style="margin:6px 0 0">Marks above each bar are checks for understanding.</p></div>
+    <div class="card scroll-x"><table class="data pva"><thead><tr><th>Measure</th><th>Planned</th><th>Happened</th><th>Difference</th></tr></thead><tbody>
+      ${row('Lesson length', pm.D, m.D, dur, dur)}
+      ${row('<b>Teacher talk</b>', pm.talkPct, m.talkPct, pct, pp)}
+      ${row('<b>Students working</b>', pm.workPct, m.workPct, pct, pp)}
+      ${row('Checks for understanding', pm.checks, st.total, String, num)}
+      ${row('Checks per hour', pm.perHour, m.by.cfu?.perHour || 0, fmtRate, num)}
+      ${pm.gap != null && st.longestGap != null ? row('Longest gap without a check', pm.gap, st.longestGap, dur, dur) : ''}
+      ${pm.visibility != null && st.visibility != null ? row('Class visibility per check', pm.visibility / 100, st.visibility / 100, pct, pp) : ''}
+      ${ids.map(id => { const c = lesson.cats.find(k => k.id === id) || planCat(plan, id); return row(`<span class="swatch" style="background:${colorOf(c)}"></span>${esc(c.name)}`, pm.by[id] || 0, m.by[id]?.sec || 0, dur, dur); }).join('')}
+    </tbody></table></div>`;
+}
+
 // ---------- Settings ----------
 function viewSettings() {
   let cats = loadCats();
@@ -1169,7 +1352,7 @@ function viewSettings() {
     $('#resetCats').onclick = () => { cats = withSlots(DEFAULT_CATS.map(c => ({ ...c }))); render(); };
     $('#saveCats').onclick = () => { sync(); cats = cats.filter(c => c.name.trim()); saveCats(cats); cats = loadCats(); toast('Buttons saved'); render(); };
     $('#persistBtn').onclick = async () => { const ok = navigator.storage && navigator.storage.persist && await navigator.storage.persist(); toast(ok ? 'Data protected' : 'This browser did not allow it'); info(); };
-    $('#exportAll').onclick = async () => { const ls = await DB.allLessons(); download(new Blob([JSON.stringify({ app: 'lesson-observer', version: 1, exportedAt: new Date().toISOString(), cats: loadCats(), lessons: ls.map(l => ({ ...l, hasVideo: false })) }, null, 1)], { type: 'application/json' }), `lesson-lens-backup-${new Date().toISOString().slice(0, 10)}.json`); };
+    $('#exportAll').onclick = async () => { const ls = await DB.allLessons(); download(new Blob([JSON.stringify({ app: 'lesson-observer', version: 1, exportedAt: new Date().toISOString(), cats: loadCats(), plans: loadPlans(), lessons: ls.map(l => ({ ...l, hasVideo: false })) }, null, 1)], { type: 'application/json' }), `lesson-lens-backup-${new Date().toISOString().slice(0, 10)}.json`); };
     $('#importFile').onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
       try {
