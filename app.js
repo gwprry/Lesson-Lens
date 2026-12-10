@@ -1542,7 +1542,8 @@ function viewSettings() {
       try {
         const data = JSON.parse(await f.text()); let n = 0;
         for (const l of data.lessons || []) { if (l.id && Array.isArray(l.segments)) { if (!(await DB.getLesson(l.id))) { await DB.putLesson({ ...l, hasVideo: false }); n++; } } }
-        toast(`Restored ${n} lesson${n === 1 ? '' : 's'}`);
+        let np = 0; if (Array.isArray(data.plans)) { const ps = loadPlans(); for (const pl of data.plans) if (pl.id && Array.isArray(pl.phases) && !ps.some(x => x.id === pl.id)) { ps.push(pl); np++; } savePlans(ps); }
+        toast(`Restored ${n} lesson${n === 1 ? '' : 's'}${np ? ` and ${np} plan${np === 1 ? '' : 's'}` : ''}`);
       } catch (err) { toast('That file could not be read'); }
     };
     info();
