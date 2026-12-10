@@ -59,6 +59,10 @@ const ICONS = {
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.3 3 14.7 0 18M12 3c-3 3.3-3 14.7 0 18"/>',
   play: '<path d="M7 4.5v15l12.5-7.5z"/>',
   dot: '<circle cx="12" cy="12" r="4.5"/>',
+  download: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/>',
+  printer: '<path d="M7 9V3.5h10V9"/><rect x="3.5" y="9" width="17" height="8" rx="2"/><path d="M7 14h10v6.5H7z"/>',
+  report: '<path d="M6 3.5h8.5L19 8v12.5H6z"/><path d="M14 3.5V8h5"/><path d="M9 17v-3M12 17v-6M15 17v-4"/>',
+  edit: '<path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 3L8 18.5z"/>',
 };
 // Older lessons stored emoji; map them to the new icons.
 const EMOJI_ICON = { '📋': 'clipboard', '📢': 'board', '✏️': 'pencil', '✏': 'pencil', '💬': 'question', '👀': 'eye', '🧑‍🏫': 'desk', '👥': 'users', '🔄': 'swap',
@@ -303,7 +307,7 @@ async function route() {
   window.scrollTo(0, 0);
   const view = parts[0] || 'home';
   document.body.dataset.view = view;
-  $$('[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === view || (a.dataset.nav === 'home' && ['lesson', 'compare'].includes(view)) || (a.dataset.nav === 'plans' && view === 'plan')));
+  $$('[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === view || (a.dataset.nav === 'home' && ['lesson', 'compare', 'report'].includes(view)) || (a.dataset.nav === 'plans' && view === 'plan')));
   try {
     if (!parts.length) return await viewHome();
     if (parts[0] === 'new') return viewNew();
@@ -313,6 +317,7 @@ async function route() {
     if (parts[0] === 'compare') return await viewCompare((params.get('ids') || '').split(',').filter(Boolean));
     if (parts[0] === 'settings') return viewSettings();
     if (parts[0] === 'plans') return viewPlans();
+    if (parts[0] === 'report') return await viewReport(parts[1]);
     if (parts[0] === 'plan') return viewPlan(parts[1]);
     app().innerHTML = `<p>Page not found. <a href="#/">Go home</a></p>`;
   } catch (e) {
@@ -608,7 +613,7 @@ async function viewLive(id) {
           <div class="console-top"><span id="recDot" hidden class="rec-pill"><i></i>${recording ? 'REC' : 'LIVE'}</span><span class="time" id="clock">00:00</span></div>
           <div class="now" id="nowDoing">Not started</div>
           <div class="controls">
-            <button class="btn primary big start" id="startBtn">${recording ? '<i class="dot"></i> Start recording' : '▶ Start timer'}</button>
+            <button class="btn primary big start" id="startBtn">${recording ? '<i class="dot"></i> Start recording' : `${svgIcon('play')} Start timer`}</button>
             <button class="btn big ghost" id="undoBtn" disabled>↶ Undo</button>
             <button class="btn big ghost" id="commentBtn" disabled aria-expanded="false">${svgIcon('chat')} Comment</button>
             <button class="btn big finish" id="finishBtn" hidden>■ Finish</button>
@@ -989,9 +994,10 @@ async function viewLesson(id) {
       <div class="lc-chips"><span class="chip">${svgIcon(modeOf(lesson).icon)} ${esc(modeOf(lesson).title)}</span>${lesson.observer && lesson.mode !== 'self' ? `<span class="chip">${svgIcon('person')} ${esc(lesson.observer)}</span>` : ''}</div></div>
     </section>
     <div class="actions">
-      <a class="btn primary" href="#/code/${lesson.id}">${lesson.hasVideo ? (isAudio(lesson) ? '▶ Listen and code' : '▶ Watch and code') : '✎ Review taps'}</a>
-      ${lesson.hasVideo ? `<button class="btn" id="dlVid">⬇ ${isAudio(lesson) ? 'Audio' : 'Video'}</button>` : ''}
-      <button class="btn" id="dlCsv">⬇ CSV</button>
+      <a class="btn primary" href="#/report/${lesson.id}">${svgIcon('report')} Report</a>
+      <a class="btn" href="#/code/${lesson.id}">${lesson.hasVideo ? `${svgIcon('play')} ${isAudio(lesson) ? 'Listen and code' : 'Watch and code'}` : `${svgIcon('edit')} Review taps`}</a>
+      ${lesson.hasVideo ? `<button class="btn" id="dlVid">${svgIcon('download')} ${isAudio(lesson) ? 'Audio' : 'Video'}</button>` : ''}
+      <button class="btn" id="dlCsv">${svgIcon('download')} CSV</button>
       <button class="btn danger" id="delBtn">Delete</button>
     </div>
     <div class="stats-row">
@@ -1018,6 +1024,9 @@ async function viewLesson(id) {
     <h2>Reflection</h2>
     <div class="card"><label for="reflection" class="small muted">Notes on the lesson as a whole, e.g. the teacher's own reflections after a colleague observed. Saved automatically.</label>
       <textarea id="reflection" rows="4" style="width:100%;margin-top:6px" placeholder="What went well? What will you try next time?">${esc(lesson.reflection || '')}</textarea></div>
+    <h2>Next steps</h2>
+    <div class="card"><label for="nextSteps" class="small muted">One or two things to work on before the next observation. These lead the report. Saved automatically.</label>
+      <textarea id="nextSteps" rows="3" style="width:100%;margin-top:6px" placeholder="e.g. Plan a hinge question at the end of each explanation">${esc(lesson.nextSteps || '')}</textarea></div>
     <h2>Activity table</h2>
     <div class="card scroll-x"><table class="data"><thead><tr><th>Activity</th><th>Time</th><th>% of lesson</th><th>Episodes</th><th>Teacher talk?</th></tr></thead><tbody>
       ${timed.map(c => `<tr><td><span class="swatch" style="background:${colorOf(c)}"></span>${esc(c.name)}</td><td>${fmtDur(m.by[c.id].sec)}</td><td>${pct(m.by[c.id].pct)}</td><td>${lesson.segments.filter(s => s.cat === c.id).length}</td><td>${c.talk ? 'Yes' : 'No'}</td></tr>`).join('')}
@@ -1046,6 +1055,7 @@ async function viewLesson(id) {
   $$('[data-cdel]').forEach(b => b.onclick = async () => { if (!confirm('Delete this comment?')) return; lesson.comments.splice(+b.dataset.cdel, 1); await DB.putLesson(lesson); await redraw(); });
   $$('[data-cedit]').forEach(b => b.onclick = async () => { const c = lesson.comments[+b.dataset.cedit]; const v = prompt('Edit comment:', c.text); if (v === null) return; if (v.trim()) c.text = v.trim(); else lesson.comments.splice(+b.dataset.cedit, 1); await DB.putLesson(lesson); await redraw(); });
   let rt; $('#reflection').oninput = e => { clearTimeout(rt); rt = setTimeout(() => { lesson.reflection = e.target.value; DB.putLesson(lesson); }, 500); };
+  let nt; $('#nextSteps').oninput = e => { clearTimeout(nt); nt = setTimeout(() => { lesson.nextSteps = e.target.value; DB.putLesson(lesson); }, 500); };
   $('#dlCsv').onclick = () => download(new Blob([lessonCSV(lesson)], { type: 'text/csv' }), `${safeName(lesson.title)}.csv`);
   $('#delBtn').onclick = async () => {
     if (!confirm(`Delete "${lesson.title}" and its video from this device? This cannot be undone.`)) return;
@@ -1191,6 +1201,114 @@ function cfuCompareHTML(lessons, label) {
       <div class="stack-cfu">${stacked}</div></div>`;
 }
 
+
+
+// ---------- Report: a shareable summary of one observation, made on this device ----------
+const mins = sec => { const m = Math.round(sec / 60); return `${m} minute${m === 1 ? '' : 's'}`; };
+function longestGapAt(lesson) { // where the longest stretch without a check for understanding falls
+  const D = lesson.duration || 0; if (!D) return null;
+  const pts = [0, ...lesson.marks.filter(m => m.cat === 'cfu' && m.t != null).map(m => m.t).sort((a, b) => a - b), D];
+  let best = { gap: 0, from: 0 };
+  for (let i = 1; i < pts.length; i++) if (pts[i] - pts[i - 1] > best.gap) best = { gap: pts[i] - pts[i - 1], from: pts[i - 1] };
+  return best;
+}
+// Plain, factual sentences for the top of the report. No judgements: the figures speak, the reflection and next steps carry the professional view.
+function keyPoints(lesson, m) {
+  const out = [], timed = lesson.cats.filter(c => c.kind === 'timed');
+  const talkNames = timed.filter(c => c.talk).map(c => (c.short || c.name).toLowerCase());
+  out.push(`The lesson lasted ${mins(m.D)}.${m.uncodedPct > 0.05 ? ` ${pct(m.uncodedPct)} of it was not tagged.` : ''}`);
+  if (talkNames.length) out.push(`The teacher was talking to the class (${talkNames.join(' or ')}) for ${mins(m.talkSec)}: <b>${pct(m.talkPct)}</b> of the lesson.`);
+  if (m.hasWork) out.push(`Students were working for ${mins(m.workSec)}: <b>${pct(m.workPct)}</b> of the lesson.`);
+  if (m.scanShare != null) out.push(`During independent work the teacher spent <b>${pct(m.scanShare)}</b> of the time stepping back and scanning the room, and ${pct(1 - m.scanShare)} at tables.`);
+  const top = timed.filter(c => m.by[c.id]?.sec).sort((a, b) => m.by[b.id].sec - m.by[a.id].sec)[0];
+  if (top) out.push(`The longest single activity overall was ${esc(top.name.toLowerCase())}, at ${mins(m.by[top.id].sec)} (${pct(m.by[top.id].pct)}).`);
+  if (lesson.cats.some(c => c.id === 'cfu')) {
+    const st = cfuStats(lesson), g = longestGapAt(lesson);
+    if (!st.total) out.push('No checks for understanding were recorded.');
+    else {
+      out.push(`There were <b>${st.total} check${st.total === 1 ? '' : 's'} for understanding</b>, about ${fmtRate(m.by.cfu.perHour)} an hour.`);
+      if (g && g.gap >= 60) out.push(`The longest stretch without a check was ${mins(g.gap)}, from ${fmtClock(g.from)} to ${fmtClock(g.from + g.gap)}.`);
+      if (st.visibility != null) {
+        const used = CFU_STRATEGIES.filter(x => st.byStrat[x.id]).sort((a, b) => st.byStrat[b.id] - st.byStrat[a.id]).slice(0, 3).map(x => `${x.name.toLowerCase()} (${st.byStrat[x.id]})`);
+        out.push(`Checks used: ${used.join(', ')}. On average each check gave a clear picture of about <b>${Math.round(st.visibility)}%</b> of the class.`);
+      }
+      if (st.unclassified) out.push(`${st.unclassified} check${st.unclassified === 1 ? ' has' : 's have'} no strategy chosen yet.`);
+    }
+  }
+  for (const c of lesson.cats.filter(c => c.kind === 'count' && c.id !== 'cfu')) { const n = m.by[c.id]?.count || 0; if (n) out.push(`${esc(c.name)}: ${n} (${fmtRate(m.by[c.id].perHour)} an hour).`); }
+  if (lesson.plan && lesson.plan.phases?.length) { const pm = planMetrics(lesson.plan); out.push(`The plan had teacher talk at ${pct(pm.talkPct)} and ${pm.checks} checks for understanding; the lesson had ${pct(m.talkPct)} and ${lesson.marks.filter(k => k.cat === 'cfu').length}.`); }
+  return out;
+}
+function reportHTML(lesson) {
+  const m = metrics(lesson), md = modeOf(lesson);
+  const timed = lesson.cats.filter(c => c.kind === 'timed'), counts = lesson.cats.filter(c => c.kind === 'count');
+  const st = cfuStats(lesson);
+  const who = lesson.mode === 'self' ? 'Self-observation' : lesson.observer ? `Observed by ${esc(lesson.observer)}` : 'Peer observation';
+  const maxPct = Math.max(0.0001, ...timed.map(c => m.by[c.id].pct));
+  const notes = [...lesson.segments.map(x => ({ t: x.start, what: `${catIco(lesson.cats.find(c => c.id === x.cat))} ${esc(catName(lesson, x.cat))}`, note: x.note })),
+    ...lesson.marks.filter(x => x.t != null).map(x => ({ t: x.t, what: `${catIco(lesson.cats.find(c => c.id === x.cat))} ${esc(catName(lesson, x.cat))}`, note: x.note })),
+    ...commentsOf(lesson).map(c => ({ t: c.t, what: `${svgIcon('chat')} Comment`, note: c.text }))].filter(x => x.note).sort((a, b) => (a.t ?? 1e9) - (b.t ?? 1e9));
+  const used = CFU_STRATEGIES.filter(x => st.byStrat[x.id]).sort((a, b) => st.byStrat[b.id] - st.byStrat[a.id]);
+  return `<article class="report">
+    <header class="rp-head">
+      <div class="rp-brand"><img src="logo-mark.svg" alt="" width="28" height="28"> Lesson Lens · Observation report</div>
+      <h1>${esc(lesson.title)}</h1>
+      <p class="rp-meta">${[fmtDate(lesson.createdAt), lesson.teacher && `Teacher: ${esc(lesson.teacher)}`, lesson.group && `Class: ${esc(lesson.group)}`, lesson.subject && esc(lesson.subject)].filter(Boolean).join(' · ')}</p>
+      <p class="rp-meta">${who} · ${esc(md.title)}${lesson.classSize ? ` · ${classSizeOf(lesson)} students` : ''}</p>
+    </header>
+    ${lesson.nextSteps ? `<section class="rp-block rp-next"><h2>Next steps</h2><p>${esc(lesson.nextSteps).replace(/\n/g, '<br>')}</p></section>` : ''}
+    <section class="rp-block"><h2>At a glance</h2><ul class="rp-points">${keyPoints(lesson, m).map(x => `<li>${x}</li>`).join('')}</ul></section>
+    <div class="stats-row rp-stats">
+      <div class="stat"><div class="k">${svgIcon('clock')} Lesson length</div><div class="v">${fmtDur(m.D)}</div></div>
+      <div class="stat"><div class="k">${svgIcon('megaphone')} Teacher talk</div><div class="v">${pct(m.talkPct)}</div></div>
+      ${m.hasWork ? `<div class="stat"><div class="k">${svgIcon('pencil')} Students working</div><div class="v">${pct(m.workPct)}</div></div>` : ''}
+      ${m.by.cfu ? `<div class="stat"><div class="k">${svgIcon('check')} Checks per hour</div><div class="v">${fmtRate(m.by.cfu.perHour)}</div></div>` : ''}
+    </div>
+    <section class="rp-block"><h2>How the lesson unfolded</h2>${legendHTML(timed.filter(c => m.by[c.id].sec))}${timelineHTML(lesson)}</section>
+    <section class="rp-block"><h2>Time by activity</h2>${hbarsSVG(timed.filter(c => m.by[c.id].sec).map(c => ({ label: c.short || c.name, icon: catIco(c), value: m.by[c.id].pct, text: `${pct(m.by[c.id].pct)} · ${fmtDur(m.by[c.id].sec)}`, color: colorOf(c) })), maxPct, { label: 'Time by activity' })}
+      ${m.scanShare != null ? `<p class="small muted" style="margin:10px 0 0">Independent work: ${pct(m.scanShare)} scanning the room, ${pct(1 - m.scanShare)} at tables.</p>` : ''}</section>
+    ${st.total ? `<section class="rp-block"><h2>Checks for understanding</h2>
+      <div class="stats-row rp-stats">
+        <div class="stat"><div class="k">Checks</div><div class="v">${st.total}</div></div>
+        <div class="stat"><div class="k">Class visibility per check</div><div class="v">${st.visibility == null ? '–' : Math.round(st.visibility) + '%'}</div></div>
+        <div class="stat"><div class="k">Clear checks per student</div><div class="v">${st.checksPerStudent == null ? '–' : st.checksPerStudent.toFixed(1)}</div></div>
+        <div class="stat"><div class="k">Longest gap</div><div class="v">${st.longestGap == null ? '–' : fmtDur(st.longestGap)}</div></div>
+      </div>
+      ${used.length ? `<table class="data"><thead><tr><th>Strategy</th><th>Type</th><th>Times</th><th>Sees of class</th></tr></thead><tbody>${used.map(x => `<tr><td><span class="swatch" style="background:${tierOf(x.tier).color}"></span>${esc(x.name)}</td><td>${esc(tierOf(x.tier).label)}</td><td>${st.byStrat[x.id]}</td><td>${Math.round(cfuVisibility(x, st.n).vis)}%</td></tr>`).join('')}${st.unclassified ? `<tr><td>Not yet chosen</td><td></td><td>${st.unclassified}</td><td></td></tr>` : ''}</tbody></table>` : ''}
+      <p class="small muted" style="margin:8px 0 0">Visibility is the share of the class each check gives a clear picture of, based on the CFU simulation: a hinge question sees most of the room, a cold call sees one student.</p></section>` : ''}
+    ${counts.filter(c => c.id !== 'cfu' && m.by[c.id]?.count).length ? `<section class="rp-block"><h2>Other events</h2><table class="data"><thead><tr><th>Event</th><th>Count</th><th>Per hour</th></tr></thead><tbody>
+      ${counts.filter(c => c.id !== 'cfu' && m.by[c.id]?.count).map(c => `<tr><td>${catIco(c)} ${esc(c.name)}</td><td>${m.by[c.id].count}</td><td>${fmtRate(m.by[c.id].perHour)}</td></tr>`).join('')}</tbody></table></section>` : ''}
+    ${lesson.plan && lesson.plan.phases?.length ? `<section class="rp-block rp-pva">${planVsActualHTML(lesson, m)}</section>` : ''}
+    <section class="rp-block"><h2>Comments</h2>${notes.length ? `<ul class="rp-notes">${notes.map(n => `<li><b>${n.t == null ? 'General' : fmtClock(n.t)}</b><span class="rp-what">${n.what}</span><span class="rp-note">${esc(n.note)}</span></li>`).join('')}</ul>` : '<p class="muted small">No comments.</p>'}</section>
+    <section class="rp-block"><h2>Reflection</h2>${lesson.reflection ? `<p>${esc(lesson.reflection).replace(/\n/g, '<br>')}</p>` : '<p class="muted small">No reflection written yet.</p>'}</section>
+    <footer class="rp-foot">Made with Lesson Lens on ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}. No video or audio is included in this report.</footer>
+  </article>`;
+}
+async function viewReport(id) {
+  const lesson = await DB.getLesson(id);
+  if (!lesson) throw new Error('Lesson not found');
+  app().innerHTML = `
+    <div class="report-bar no-print"><a class="back" href="#/lesson/${lesson.id}">← Back to results</a><span class="spacer"></span>
+      <button class="btn" id="rpDl">${svgIcon('download')} Download report</button><button class="btn primary" id="rpPrint">${svgIcon('printer')} Print or save as PDF</button></div>
+    ${!lesson.nextSteps || !lesson.reflection ? `<p class="notice no-print">Tip: add ${[!lesson.reflection && 'a reflection', !lesson.nextSteps && 'next steps'].filter(Boolean).join(' and ')} on the <a href="#/lesson/${lesson.id}">results page</a> so the report carries the professional conversation, not just the figures.</p>` : ''}
+    ${reportHTML(lesson)}`;
+  $('#rpPrint').onclick = () => window.print();
+  $('#rpDl').onclick = async () => {
+    try { const html = await standaloneReport(lesson); download(new Blob([html], { type: 'text/html' }), `${safeName(lesson.title)} - report.html`); }
+    catch (e) { toast('Could not build the file: ' + e.message, 4000); }
+  };
+}
+// One self-contained HTML file (styles, fonts and logo inside), so it opens on any device, emails cleanly and prints the same.
+async function standaloneReport(lesson) {
+  const b64 = async url => { const r = await fetch(url); const buf = new Uint8Array(await r.arrayBuffer()); let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000)); return btoa(s); };
+  let css = await (await fetch('styles.css')).text();
+  css = css.replace('url("fonts/fraunces.woff2")', `url(data:font/woff2;base64,${await b64('fonts/fraunces.woff2')})`)
+           .replace('url("fonts/nunito.woff2")', `url(data:font/woff2;base64,${await b64('fonts/nunito.woff2')})`);
+  const logo = `data:image/svg+xml;base64,${await b64('logo-mark.svg')}`;
+  const body = reportHTML(lesson).replace('src="logo-mark.svg"', `src="${logo}"`).replace(/ data-tip="[^"]*"/g, '').replace(/<a class="dot com" href="[^"]*"/g, '<a class="dot com"');
+  return `<!DOCTYPE html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light">
+<title>${esc(lesson.title)} · Observation report</title><style>${css}</style></head><body class="report-doc"><main>${body}</main></body></html>`;
+}
 
 // ---------- Lesson plans ----------
 // A plan is the lesson laid out as timed phases, using the same buttons the app measures,
