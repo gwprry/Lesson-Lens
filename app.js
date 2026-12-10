@@ -483,6 +483,33 @@ function viewNew() {
   };
 }
 
+// ---------- Time-stamped comments ----------
+// lesson.comments = [{ t: seconds or null, text }]. The time is taken when the box opens, so typing never shifts it.
+const commentsOf = l => (l.comments || []);
+function parseClock(str) { // "12:34", "1:02:03" or "12" (minutes) -> seconds; '' -> null
+  const v = String(str || '').trim(); if (!v) return null;
+  const p = v.split(':').map(Number); if (p.some(x => !isFinite(x) || x < 0)) return NaN;
+  return p.length === 1 ? p[0] * 60 : p.reduce((a, x) => a * 60 + x, 0);
+}
+function commentBoxHTML() {
+  return `<div class="cbox" id="cbox" hidden role="dialog" aria-label="Add a comment">
+    <div class="cbox-head">${svgIcon('chat')} Comment at <b id="cboxT">00:00</b></div>
+    <textarea id="cboxText" rows="3" placeholder="What did you notice?"></textarea>
+    <div class="cbox-actions"><button type="button" class="btn" id="cboxCancel">Cancel</button><button type="button" class="btn primary" id="cboxSave">Save comment</button></div></div>`;
+}
+// Wires the box. getTime() gives the moment to stamp; onSave(t, text) stores it.
+function wireCommentBox(openBtn, getTime, onSave, onOpen) {
+  let t = 0;
+  const box = $('#cbox'), txt = $('#cboxText');
+  const close = () => { box.hidden = true; txt.value = ''; openBtn && openBtn.setAttribute('aria-expanded', false); };
+  const open = () => { t = getTime(); $('#cboxT').textContent = fmtClock(t); box.hidden = false; openBtn && openBtn.setAttribute('aria-expanded', true); onOpen && onOpen(); setTimeout(() => txt.focus(), 30); };
+  if (openBtn) openBtn.onclick = () => (box.hidden ? open() : close());
+  $('#cboxCancel').onclick = close;
+  $('#cboxSave').onclick = () => { const v = txt.value.trim(); if (!v) { txt.focus(); return; } onSave(t, v); toast(`Comment saved at ${fmtClock(t)}`); close(); };
+  txt.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('#cboxSave').click(); if (e.key === 'Escape') close(); });
+  return { open, close };
+}
+
 // ---------- Shared tap pad ----------
 // One-line guide for a button (older lessons may not carry one, so fall back to the defaults).
 const descOf = c => c.desc || (DEFAULT_CATS.find(d => d.id === c.id) || {}).desc || '';
@@ -519,6 +546,7 @@ function stageHTML(lesson) {
         <div class="now" id="nowDoing">Not started</div>
         <div class="st-ctl">
           <button class="btn ghost" id="undoBtn" disabled>↶ Undo</button>
+          <button class="btn ghost" id="commentBtn" disabled aria-expanded="false">${svgIcon('chat')} Comment</button>
           <button class="btn primary start" id="startBtn"><i class="dot"></i> Start recording</button>
           <button class="btn finish" id="finishBtn" hidden>■ Finish</button>
         </div>
@@ -527,6 +555,7 @@ function stageHTML(lesson) {
       <div class="rail rail-r" aria-label="Counts">${shown.map(railBtn).join('')}${extra.length ? `
         <div class="more-wrap"><button type="button" class="tap more ov" id="moreBtn" aria-expanded="false"><span class="ring">${svgIcon('plus')}</span><span class="lbl">More</span></button>
         <div class="more-tray" id="moreTray" hidden>${extra.map(railBtn).join('')}</div></div>` : ''}</div>
+      ${commentBoxHTML()}
       <p class="note-line stage-note" id="liveNote">Point the camera at the class, then start. Keep the app open while recording.</p>
     </div>`;
 }
@@ -581,9 +610,11 @@ async function viewLive(id) {
           <div class="controls">
             <button class="btn primary big start" id="startBtn">${recording ? '<i class="dot"></i> Start recording' : '▶ Start timer'}</button>
             <button class="btn big ghost" id="undoBtn" disabled>↶ Undo</button>
+            <button class="btn big ghost" id="commentBtn" disabled aria-expanded="false">${svgIcon('chat')} Comment</button>
             <button class="btn big finish" id="finishBtn" hidden>■ Finish</button>
           </div>
         </div>
+        ${withVideo ? '' : commentBoxHTML()}
         <p class="note-line" id="liveNote">${withVideo ? 'Point the camera at the teacher, then start. Keep the app open while recording.' : withAudio ? 'Put the device near the teacher, then start. Keep the app open while recording.' : self ? 'Start the timer as the lesson begins. Tap when you can; you can fix counts and add reflections straight after.' : 'Start the timer when the lesson begins.'}</p>
       </div>
       <div class="padwrap ${self ? 'self-pad' : ''}">${padHTML(lesson.cats)}</div>
@@ -638,7 +669,7 @@ async function viewLive(id) {
     lesson.status = 'live'; lesson.startedAt = Date.now();
     await save();
     $('#startBtn').hidden = true; $('#finishBtn').hidden = false;
-    $$('.tap').forEach(b => (b.disabled = false));
+    $$('.tap').forEach(b => (b.disabled = false)); $('#commentBtn').disabled = false;
     timer = setInterval(() => { tick(); }, 250);
     // keep the duration saved in case the app is closed mid-lesson
     saveTimer = setInterval(() => { lesson.duration = elapsed(); save(); }, 10000);
@@ -665,6 +696,7 @@ async function viewLive(id) {
     location.hash = `#/lesson/${lesson.id}`;
   };
 
+  wireCommentBox($('#commentBtn'), () => elapsed(), (t, text) => { (lesson.comments = commentsOf(lesson)).push({ t, text }); save(); });
   $('#startBtn').onclick = start;
   $('#finishBtn').onclick = finish;
   $$('.tap.timed').forEach(b => b.onclick = () => {
@@ -722,9 +754,11 @@ async function viewCode(id) {
           <button class="btn" data-skip="-10">⟲ 10s</button><button class="btn" data-skip="10">10s ⟳</button>
           <select id="rate" aria-label="Playback speed"><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="0.5">0.5×</option></select>
           <button class="btn" id="stopAct">■ Stop activity</button>
+          <button class="btn" id="commentBtn" aria-expanded="false">${svgIcon('chat')} Comment here</button>
         </div>
         </div>
-        <p class="note-line">Tapping an activity starts it at the current time and replaces anything already coded until you tap another or "Stop activity". Tap ${svgIcon('chat')} to comment on any tap.</p>
+        ${commentBoxHTML()}
+        <p class="note-line">Tapping an activity starts it at the current time and replaces anything already coded until you tap another or "Stop activity". Use Comment here to note anything at the current time, or ${svgIcon('chat')} on a tap to comment on it.</p>
         <details ${window.innerWidth >= 900 ? "open" : ""} class="taps"><summary>All taps</summary><div class="events-list" id="eventsList"></div></details>
       </div>
       <div class="padwrap">${padHTML(lesson.cats)}</div>
@@ -755,12 +789,15 @@ async function viewCode(id) {
       ...lesson.segments.map((s, i) => ({ t: s.start, note: s.note, html: `<span><span class="swatch" style="background:${colorOf(lesson.cats.find(c => c.id === s.cat))}"></span>${fmtClock(s.start)}–${fmtClock(s.end ?? D)} ${esc(catName(lesson, s.cat))}</span>`, del: `seg:${i}` })),
       ...lesson.marks.map((m, i) => ({ t: m.t ?? 1e9, note: m.note, html: `<span>${m.t == null ? 'Added after' : fmtClock(m.t)} ${catIco(lesson.cats.find(c => c.id === m.cat))} ${esc(catName(lesson, m.cat))}</span>`, del: `mark:${i}`,
         extra: m.cat === 'cfu' ? strategySelectHTML(m.strategy, `data-cfu="${i}"`) : '' })),
+      ...commentsOf(lesson).map((c, i) => ({ t: c.t ?? 1e9, note: c.text, html: `<span class="com-lbl">${c.t == null ? 'No time' : fmtClock(c.t)} ${svgIcon('chat')} Comment</span>`, del: `com:${i}` })),
     ].sort((a, b) => a.t - b.t);
     $('#eventsList').innerHTML = items.length ? `<ul>${items.map(it => `<li><span style="flex:1;min-width:0"><a href="#" data-seek="${it.t}">${it.html}</a>${it.extra || ''}${it.note ? `<span class="note">${esc(it.note)}</span>` : ''}</span><button class="x note-btn" data-note="${it.del}" aria-label="Add or edit comment" title="Comment">${svgIcon('chat')}</button><button class="x" data-del="${it.del}" aria-label="Delete">✕</button></li>`).join('')}</ul>` : '<p class="muted small">No taps yet.</p>';
   };
   renderAll(); renderLists();
 
   if (vid) {
+    const startAt = +new URLSearchParams(location.hash.split('?')[1] || '').get('t');
+    if (startAt) vid.addEventListener('loadedmetadata', () => { vid.currentTime = startAt; }, { once: true });
     vid.addEventListener('loadedmetadata', async () => {
       if (isFinite(vid.duration) && vid.duration > 0 && (lesson.mode === 'file' || !lesson.duration)) { lesson.duration = vid.duration; await save(); renderLists(); }
     });
@@ -772,6 +809,8 @@ async function viewCode(id) {
   } else { $$('.controls button, .controls select, .tap').forEach(x => (x.disabled = true)); }
 
   $('#stopAct').onclick = () => { closeActive(); save(); renderAll(); renderLists(); };
+  wireCommentBox($('#commentBtn'), () => now(), (t, text) => { (lesson.comments = commentsOf(lesson)).push({ t, text }); lesson.comments.sort((a, b) => (a.t ?? 1e9) - (b.t ?? 1e9)); save(); renderLists(); }, () => vid && vid.pause());
+  if (!vid) $('#commentBtn').hidden = true;
   $('#eventsList').addEventListener('change', e => {
     const sel = e.target.closest('[data-cfu]'); if (!sel) return;
     lesson.marks[+sel.dataset.cfu].strategy = sel.value || undefined; save(); toast(sel.value ? 'Saved' : 'Cleared');
@@ -791,10 +830,12 @@ async function viewCode(id) {
   });
   app().addEventListener('click', e => {
     const d = e.target.closest('[data-del]');
-    if (d) { const [k, i] = d.dataset.del.split(':'); (k === 'seg' ? lesson.segments : lesson.marks).splice(+i, 1); save(); renderAll(); renderLists(); return; }
+    if (d) { const [k, i] = d.dataset.del.split(':'); (k === 'seg' ? lesson.segments : k === 'com' ? lesson.comments : lesson.marks).splice(+i, 1); save(); renderAll(); renderLists(); return; }
     const nb = e.target.closest('[data-note]');
     if (nb) {
-      const [k, i] = nb.dataset.note.split(':'); const item = (k === 'seg' ? lesson.segments : lesson.marks)[+i];
+      const [k, i] = nb.dataset.note.split(':');
+      if (k === 'com') { const c = lesson.comments[+i]; const txt = prompt('Edit comment (leave empty to delete):', c.text); if (txt !== null) { if (txt.trim()) c.text = txt.trim(); else lesson.comments.splice(+i, 1); save(); renderLists(); } return; }
+      const item = (k === 'seg' ? lesson.segments : lesson.marks)[+i];
       const txt = prompt('Comment on this moment (leave empty to remove):', item.note || '');
       if (txt !== null) { item.note = txt.trim() || undefined; save(); renderLists(); }
       return;
@@ -826,7 +867,8 @@ function trackHTML(lesson, cursor) {
     return `<span class="seg" style="left:${L(s.start)};width:calc(${L(e - s.start)} - 2px);background:${colorOf(c)}" data-tip="${esc(c ? c.name : s.cat)} ${fmtClock(s.start)}–${fmtClock(e)}${s.note ? ' · ' + esc(s.note) : ''}"></span>`; }).join('');
   const marks = lesson.marks.filter(m => m.t != null).map(m => { const c = lesson.cats.find(k => k.id === m.cat);
     return `<button class="mk" style="left:${L(m.t)}" data-t="${m.t}" data-tip="${esc(c ? c.name : m.cat)} at ${fmtClock(m.t)}${m.note ? ' · ' + esc(m.note) : ''}">${catIco(c)}</button>`; }).join('');
-  return `<div class="track" aria-label="Lesson track. Tap to jump."><div class="mks">${marks}</div><div class="bar">${segs}<span class="head" style="left:${L(cursor)}"></span></div>
+  const coms = commentsOf(lesson).filter(c => c.t != null).map(c => `<button class="mk com" style="left:${L(c.t)}" data-t="${c.t}" data-tip="Comment at ${fmtClock(c.t)}: ${esc(c.text)}">${svgIcon('chat')}</button>`).join('');
+  return `<div class="track" aria-label="Lesson track. Tap to jump."><div class="mks">${marks}${coms}</div><div class="bar">${segs}<span class="head" style="left:${L(cursor)}"></span></div>
     <div class="ends small muted"><span>0:00</span><span>${fmtClock(D)}</span></div></div>`;
 }
 
@@ -840,7 +882,9 @@ function timelineHTML(lesson) {
   const rows = counts.map(c => `<div class="tl-row"><span class="tl-lbl">${catIco(c)} ${esc(c.short || c.name)}</span><div class="tl-lane dots">${lesson.marks.filter(m => m.cat === c.id && m.t != null).map(m => `<i class="dot" style="left:${L(m.t)}" data-tip="${esc(c.name)} at ${fmtClock(m.t)}${m.note ? ' · ' + esc(m.note) : ''}"></i>`).join('')}</div></div>`).join('');
   const step = D > 3600 ? 900 : D > 1500 ? 600 : D > 600 ? 300 : D > 120 ? 60 : 10;
   let ticks = ''; for (let t = 0; t <= D + 0.5; t += step) ticks += `<span style="left:${L(t)}">${step < 60 ? fmtClock(t) : Math.round(t / 60) + 'm'}</span>`;
-  return `<div class="tl"><div class="tl-row"><span class="tl-lbl">Activity</span><div class="tl-lane bar">${segs}</div></div>${rows}
+  const cs = commentsOf(lesson).filter(c => c.t != null);
+  const comRow = cs.length ? `<div class="tl-row"><span class="tl-lbl">${svgIcon('chat')} Comments</span><div class="tl-lane dots">${cs.map(c => `<a class="dot com" href="#/${lesson.hasVideo ? 'code' : 'lesson'}/${lesson.id}${lesson.hasVideo ? `?t=${c.t.toFixed(1)}` : ''}" style="left:${L(c.t)}" data-tip="${fmtClock(c.t)}: ${esc(c.text)}"></a>`).join('')}</div></div>` : '';
+  return `<div class="tl"><div class="tl-row"><span class="tl-lbl">Activity</span><div class="tl-lane bar">${segs}</div></div>${rows}${comRow}
     <div class="tl-row"><span class="tl-lbl"></span><div class="tl-axis">${ticks}</div></div></div>`;
 }
 
@@ -970,8 +1014,7 @@ async function viewLesson(id) {
         <td style="white-space:nowrap"><button class="x adj" data-adj="-1" data-c="${c.id}" aria-label="Remove one ${esc(c.name)}" ${added ? '' : 'disabled'} style="color:var(--text)">−</button><button class="x adj" data-adj="1" data-c="${c.id}" aria-label="Add one ${esc(c.name)}" style="color:var(--text)">＋</button></td></tr>`; }).join('')}
     </tbody></table></div>
     ${cfuSectionHTML(lesson)}
-    ${(() => { const notes = [...lesson.segments.map(x => ({ t: x.start, cat: x.cat, note: x.note })), ...lesson.marks.map(x => ({ t: x.t ?? lesson.duration, cat: x.cat, note: x.note }))].filter(x => x.note).sort((a, b) => a.t - b.t);
-      return notes.length ? `<h2>Comments</h2><div class="card events-list" style="max-height:none"><ul>${notes.map(n => `<li><span><b>${fmtClock(n.t)}</b> ${catIco(lesson.cats.find(c => c.id === n.cat))} ${esc(catName(lesson, n.cat))}<span class="note">${esc(n.note)}</span></span>${lesson.hasVideo ? `<a class="small" href="#/code/${lesson.id}">Watch</a>` : ''}</li>`).join('')}</ul></div>` : ''; })()}
+    ${resultsCommentsHTML(lesson)}
     <h2>Reflection</h2>
     <div class="card"><label for="reflection" class="small muted">Notes on the lesson as a whole, e.g. the teacher's own reflections after a colleague observed. Saved automatically.</label>
       <textarea id="reflection" rows="4" style="width:100%;margin-top:6px" placeholder="What went well? What will you try next time?">${esc(lesson.reflection || '')}</textarea></div>
@@ -993,6 +1036,15 @@ async function viewLesson(id) {
     lesson.marks[+sel.dataset.cfu].strategy = sel.value || undefined; await DB.putLesson(lesson);
     const y = window.scrollY; await viewLesson(lesson.id); window.scrollTo(0, y);
   });
+  const redraw = async () => { const y = window.scrollY; await viewLesson(lesson.id); window.scrollTo(0, y); };
+  $('#addCom').onsubmit = async e => {
+    e.preventDefault(); const text = $('#comText').value.trim(); if (!text) return $('#comText').focus();
+    const t = parseClock($('#comTime').value); if (Number.isNaN(t)) { toast('Use minutes:seconds, e.g. 12:30'); return $('#comTime').focus(); }
+    (lesson.comments = commentsOf(lesson)).push({ t, text }); lesson.comments.sort((a, b) => (a.t ?? 1e9) - (b.t ?? 1e9));
+    await DB.putLesson(lesson); await redraw(); toast('Comment added');
+  };
+  $$('[data-cdel]').forEach(b => b.onclick = async () => { if (!confirm('Delete this comment?')) return; lesson.comments.splice(+b.dataset.cdel, 1); await DB.putLesson(lesson); await redraw(); });
+  $$('[data-cedit]').forEach(b => b.onclick = async () => { const c = lesson.comments[+b.dataset.cedit]; const v = prompt('Edit comment:', c.text); if (v === null) return; if (v.trim()) c.text = v.trim(); else lesson.comments.splice(+b.dataset.cedit, 1); await DB.putLesson(lesson); await redraw(); });
   let rt; $('#reflection').oninput = e => { clearTimeout(rt); rt = setTimeout(() => { lesson.reflection = e.target.value; DB.putLesson(lesson); }, 500); };
   $('#dlCsv').onclick = () => download(new Blob([lessonCSV(lesson)], { type: 'text/csv' }), `${safeName(lesson.title)}.csv`);
   $('#delBtn').onclick = async () => {
@@ -1028,6 +1080,19 @@ function cfuSectionHTML(lesson) {
       ${idx.map(({ m, i }) => `<li><span class="when">${m.t == null ? 'Added after' : fmtClock(m.t)}</span>${strategySelectHTML(m.strategy, `data-cfu="${i}"`)}${lesson.hasVideo && m.t != null ? `<a class="small" href="#/code/${lesson.id}">Watch</a>` : ''}${m.note ? `<span class="note">${esc(m.note)}</span>` : ''}</li>`).join('')}
     </ul></div>` : ''}`;
 }
+function resultsCommentsHTML(lesson) {
+  const notes = [...lesson.segments.map(x => ({ t: x.start, cat: x.cat, note: x.note })), ...lesson.marks.map(x => ({ t: x.t, cat: x.cat, note: x.note })).filter(x => x.t != null),
+    ...commentsOf(lesson).map((c, i) => ({ t: c.t, note: c.text, com: i }))].filter(x => x.note).sort((a, b) => (a.t ?? 1e9) - (b.t ?? 1e9));
+  const watch = t => lesson.hasVideo && t != null ? `<a class="btn small-btn" href="#/code/${lesson.id}?t=${t.toFixed(1)}">${svgIcon('play')} ${isAudio(lesson) ? 'Listen' : 'Watch'}</a>` : '';
+  return `<h2>Comments</h2>
+    <div class="card">
+      ${notes.length ? `<div class="events-list res-com" style="max-height:none"><ul>${notes.map(n => `<li><span style="flex:1;min-width:0"><b>${n.t == null ? 'No time' : fmtClock(n.t)}</b> ${n.com != null ? `${svgIcon('chat')}` : `${catIco(lesson.cats.find(c => c.id === n.cat))} ${esc(catName(lesson, n.cat))}`}<span class="note">${esc(n.note)}</span></span>
+        ${watch(n.t)}${n.com != null ? `<button class="x note-btn" data-cedit="${n.com}" aria-label="Edit comment">${svgIcon('pencil')}</button><button class="x" data-cdel="${n.com}" aria-label="Delete comment">✕</button>` : ''}</li>`).join('')}</ul></div>` : '<p class="muted small">No comments yet.</p>'}
+      <form class="add-com" id="addCom"><input type="text" id="comTime" inputmode="numeric" placeholder="mm:ss" aria-label="Time in the lesson, minutes:seconds" title="Time in the lesson, e.g. 12:30">
+        <input type="text" id="comText" placeholder="Add a comment" aria-label="Comment"><button class="btn primary" type="submit">Add</button></form>
+      <p class="small muted" style="margin:6px 0 0">Type the time in the lesson, e.g. 12:30, or leave it empty for a general comment.${lesson.hasVideo ? ' To comment while watching, use Comment here on the playback screen.' : ''}</p>
+    </div>`;
+}
 function lessonCSV(l) {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const m = metrics(l);
@@ -1035,6 +1100,7 @@ function lessonCSV(l) {
   const base = [l.title, l.teacher, l.group, l.subject, new Date(l.createdAt).toISOString().slice(0, 10)];
   for (const s of l.segments) { const c = l.cats.find(k => k.id === s.cat) || {}; const e = s.end ?? m.D; rows.push([...base, 'activity', c.name || s.cat, s.start.toFixed(1), e.toFixed(1), (e - s.start).toFixed(1), c.talk ? 'yes' : 'no', s.note]); }
   for (const k of l.marks) rows.push([...base, 'event', catName(l, k.cat), k.t == null ? 'added after lesson' : k.t.toFixed(1), '', '', '', k.note, stratOf(k.strategy)?.name || '']);
+  for (const c of commentsOf(l)) rows.push([...base, 'comment', '', c.t == null ? '' : c.t.toFixed(1), '', '', '', c.text]);
   if (l.reflection) rows.push([...base, 'reflection', '', '', '', '', '', l.reflection]);
   rows.push([]); rows.push(['summary', 'value']);
   rows.push(['lesson_length_seconds', m.D.toFixed(0)]); rows.push(['teacher_talk_percent', (m.talkPct * 100).toFixed(1)]); rows.push(['students_working_percent', (m.workPct * 100).toFixed(1)]);

@@ -644,3 +644,23 @@ body[data-view="live"]:has(.stage) main { padding: 0; max-width: none; }
   .plan-strip .warn b { color: var(--accent-2); }
   body[data-view="plan"] main { padding-bottom: 80px; }
 }
+
+/* ---------- Time-stamped comments ---------- */
+.cbox { background: var(--surface); color: var(--text); border-radius: 16px; padding: 12px; box-shadow: var(--shadow-lg); border: 1.5px solid var(--line); display: grid; gap: 8px; flex-basis: 100%; }
+.cbox[hidden] { display: none; }
+.cbox-head { font-weight: 700; display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.cbox-head b { color: var(--text); font-variant-numeric: tabular-nums; }
+.cbox textarea { width: 100%; resize: vertical; min-height: 72px; }
+.cbox-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.stage .cbox { position: absolute; z-index: 5; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 16px); transform: translateX(-50%); width: min(460px, calc(100% - 32px)); }
+.stage #commentBtn svg.i, .console #commentBtn svg.i, .controls #commentBtn svg.i { width: 18px; height: 18px; }
+.mk.com { color: var(--accent); }
+.tl-lane .dot.com { background: var(--accent); width: 12px; height: 12px; border-radius: 3px; display: block; }
+.com-lbl svg.i { color: var(--accent); }
+.add-com { display: grid; grid-template-columns: 90px 1fr auto; gap: 8px; margin-top: 12px; }
+.add-com input { min-width: 0; }
+@media (max-width: 600px) { .stage .st-ctl #commentBtn { padding: 8px 10px; } .stage .st-ctl #commentBtn { font-size: 0; gap: 0; } .stage .st-ctl #commentBtn svg.i { width: 20px; height: 20px; } }
+.res-com li { flex-wrap: wrap; gap: 6px 8px; }
+.res-com li > span { flex: 1 1 240px !important; }
+.res-com .note { font-style: normal; color: var(--text); }
+.live .console .controls .btn { white-space: nowrap; }
