@@ -1,5 +1,5 @@
-const CACHE = 'lesson-lens-v7';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'logo-mark.svg', 'fonts/fraunces.woff2', 'fonts/nunito.woff2'];
+const CACHE = 'lesson-lens-v8';
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icon-v2.svg', 'icon-v2-48.png', 'icon-v2-180.png', 'icon-v2-192.png', 'icon-v2-512.png', 'logo-mark.svg', 'fonts/fraunces.woff2', 'fonts/nunito.woff2'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
