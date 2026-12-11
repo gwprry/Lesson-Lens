@@ -719,3 +719,36 @@ body.report-doc .report { color-scheme: light; }
 .hero-card { border: 2px solid color-mix(in srgb, var(--primary) 35%, transparent); }
 .rp-stats .stat.rp-hero { background: var(--primary); color: #fff3e4; border-color: var(--primary); }
 .rp-stats .stat.rp-hero .k { color: inherit; opacity: .85; }
+/* Balance: teacher talk to independent work (the headline) */
+.bk { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: 0; }
+.bk.talk, .bal-bar .talk { background: var(--s2); }
+.bk.work, .bal-bar .work { background: var(--s5); }
+.bk.other, .bal-bar .other { background: var(--surface-3); }
+.balance { display: grid; gap: 8px; }
+.bal-nums { display: flex; align-items: end; justify-content: space-between; gap: 12px; }
+.bal-nums .r { text-align: right; }
+.bal-k { display: flex; align-items: center; gap: 6px; font-size: .8rem; font-weight: 700; color: var(--text-2); }
+.bal-nums .r .bal-k { justify-content: flex-end; }
+.bal-v { display: block; font-size: 2.3rem; line-height: 1.05; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.bal-vs { color: var(--text-3); font-weight: 700; padding-bottom: 8px; }
+.bal-bar { display: flex; gap: 2px; height: 28px; border-radius: 9px; overflow: hidden; background: var(--surface-2); }
+.balance.compact .bal-bar { height: 12px; border-radius: 6px; }
+.bal-bar i { display: flex; align-items: center; justify-content: center; min-width: 2px; }
+.bal-bar b { color: #fff; font-size: .8rem; font-weight: 800; }
+.bal-bar .other b { color: var(--text-2); }
+.balance.compact .bal-bar b { display: none; }
+.bal-foot { color: var(--text-2); }
+.stats-row .hero-bal { grid-column: span 2; }
+@media (max-width: 520px) { .stats-row .hero-bal { grid-column: 1 / -1; } }
+.lc-bal { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; margin: 12px 0 10px; font-size: .78rem; color: var(--text-2); }
+.lc-bal b { color: var(--text); font-size: .95rem; }
+.lc-bal span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.lc-stats:has(> div:nth-child(2):last-child) { grid-template-columns: 1fr 1fr; }
+.bal-list { display: grid; gap: 12px; }
+.bal-row { display: grid; grid-template-columns: minmax(90px, 220px) 1fr auto; gap: 12px; align-items: center; }
+.bal-row .balance.compact .bal-bar { height: 20px; }
+.bal-lbl { font-size: .86rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bal-txt { font-size: .86rem; color: var(--text-2); white-space: nowrap; }
+@media (max-width: 560px) { .bal-row { grid-template-columns: 1fr auto; } .bal-row .balance { grid-column: 1 / -1; grid-row: 2; } }
+.rp-bal { border: 1.5px solid var(--line); box-shadow: none; background: var(--surface); margin: 12px 0 0; padding: 14px 16px; border-radius: 16px; }
+.bal-bar i { font-style: normal; }

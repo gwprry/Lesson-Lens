@@ -376,9 +376,10 @@ async function viewHome() {
         <div class="lc-meta">${meta}</div>
         <div class="lc-chips">${chip}${status}</div>
         ${miniBarHTML(l)}
+        <div class="lc-bal"><span><i class="bk talk"></i>Talk <b>${pct(m.talkPct)}</b></span>${balanceHTML(m.talkPct, m.hasWork ? m.workPct : 0, { compact: true })}<span><b>${m.hasWork ? pct(m.workPct) : '–'}</b> Independent<i class="bk work"></i></span></div>
         <div class="lc-stats">
-          <div class="lead"><span>Independent</span><b>${m.hasWork ? pct(m.workPct) : '–'}</b></div>
-          <div><span>Teacher talk</span><b>${pct(m.talkPct)}</b></div>
+          <div><span>Length</span><b>${fmtDur(m.D)}</b></div>
+          <div><span>Longest stretch</span><b>${m.hasWork && m.workRun ? fmtDur(m.workRun) : '–'}</b></div>
           ${cfu ? `<div><span>${esc(cfu.short)}/hour</span><b>${fmtRate(m.by[cfu.id]?.perHour || 0)}</b></div>` : ''}
         </div>
       </a>
@@ -1027,9 +1028,8 @@ async function viewLesson(id) {
       <button class="btn danger" id="delBtn">Delete</button>
     </div>
     <div class="stats-row">
-      ${m.hasWork ? `<div class="stat accent hero" data-tip="Counts as independent work: ${esc(workNames)}"><div class="k">${svgIcon('pencil')} Independent work</div><div class="v">${pct(m.workPct)}</div><div class="meter"><i style="width:${(m.workPct * 100).toFixed(1)}%"></i></div><div class="small">${fmtDur(m.workSec)} of ${fmtDur(m.D)}</div></div>` : ''}
+      <div class="stat hero-bal"><div class="k">Balance of the lesson</div>${balanceHTML(m.talkPct, m.hasWork ? m.workPct : 0, { foot: `${fmtDur(m.talkSec)} teacher talk · ${fmtDur(m.workSec)} independent · ${fmtDur(m.D)} lesson` })}</div>
       ${m.hasWork ? `<div class="stat" data-tip="The longest time students worked without a break for whole-class teaching or transition."><div class="k">${svgIcon('timer')} Longest independent stretch</div><div class="v">${m.workRun ? fmtDur(m.workRun) : '–'}</div>${m.workRun ? `<div class="small muted">from ${fmtClock(m.workRunFrom)}</div>` : ''}</div>` : ''}
-      <div class="stat" data-tip="Counts as teacher talk: ${esc(talkNames)}"><div class="k">${svgIcon('megaphone')} Teacher talk</div><div class="v">${pct(m.talkPct)}</div></div>
       ${cfu ? `<div class="stat"><div class="k">${catIco(cfu)} ${esc(cfu.short || cfu.name)} per hour</div><div class="v">${fmtRate(m.by[cfu.id].perHour)}</div></div>` : ''}
     </div>
     <p class="muted small">Lesson length ${fmtDur(m.D)}. Independent work counts: ${esc(workNames)}. Teacher talk counts: ${esc(talkNames)}. Change these in Settings.</p>
@@ -1171,7 +1171,10 @@ async function viewCompare(ids) {
   app().innerHTML = `
     <section class="page-head"><div><a class="back" href="#/">← Lessons</a><h1>Compare lessons</h1>
     <p class="sub">${lessons.map(l => `${esc(l.title)} (${fmtDate(l.createdAt)})`).join(' · ')}</p></div></section>
-    ${ms.some(m => m.hasWork) ? `<div class="card hero-card"><h2 class="card-title">Independent work, % of lesson</h2>
+    <div class="card hero-card"><h2 class="card-title">Balance: teacher talk to independent work</h2>
+      <div class="bal-list">${lessons.map((l, i) => `<div class="bal-row"><span class="bal-lbl">${esc(label(l))}</span>${balanceHTML(ms[i].talkPct, ms[i].hasWork ? ms[i].workPct : 0, { compact: true })}<span class="bal-txt"><b>${pct(ms[i].talkPct)}</b> to <b>${pct(ms[i].workPct)}</b></span></div>`).join('')}</div>
+      <div class="legend" style="margin:10px 0 0"><span><i class="bk talk"></i>Teacher talk</span><span><i class="bk work"></i>Independent work</span><span><i class="bk other"></i>Other</span></div></div>
+    ${ms.some(m => m.hasWork) ? `<div class="card"><h2 class="card-title">Independent work, % of lesson</h2>
       ${hbarsSVG(lessons.map((l, i) => ({ label: label(l), value: ms[i].workPct, text: `${pct(ms[i].workPct)} · ${fmtDur(ms[i].workSec)}`, tip: `${l.title}: longest unbroken stretch ${fmtDur(ms[i].workRun)}`, color: 'var(--primary)' })), Math.max(0.0001, ...ms.map(m => m.workPct)), { label: 'Independent work' })}</div>` : ''}
     <div class="card"><h2 class="card-title">Teacher talk, % of lesson</h2>
       ${hbarsSVG(lessons.map((l, i) => ({ label: label(l), value: ms[i].talkPct, text: `${pct(ms[i].talkPct)} · ${fmtDur(ms[i].talkSec)}`, color: 'var(--accent)' })), talkMax, { labelW: 330, label: 'Teacher talk' })}</div>
@@ -1229,6 +1232,18 @@ function cfuCompareHTML(lessons, label) {
 
 
 
+// ---------- Balance: teacher talk against independent work ----------
+// The headline: how the lesson's time was shared between the teacher leading and students working on their own.
+function balanceHTML(talk, work, opt = {}) {
+  const other = Math.max(0, 1 - talk - work);
+  const seg = (v, cls, label) => v > 0 ? `<i class="${cls}" style="flex:${v.toFixed(4)}" data-tip="${label}: ${pct(v)}">${v >= 0.12 ? `<b>${pct(v)}</b>` : ''}</i>` : '';
+  return `<div class="balance${opt.compact ? ' compact' : ''}">
+    ${opt.compact ? '' : `<div class="bal-nums"><div><span class="bal-k"><i class="bk talk"></i>Teacher talk</span><b class="bal-v">${pct(talk)}</b></div>
+      <div class="bal-vs">to</div><div class="r"><span class="bal-k"><i class="bk work"></i>Independent work</span><b class="bal-v">${pct(work)}</b></div></div>`}
+    <div class="bal-bar" role="img" aria-label="Teacher talk ${pct(talk)}, independent work ${pct(work)}, other ${pct(other)}">${seg(talk, 'talk', 'Teacher talk')}${seg(work, 'work', 'Independent work')}${seg(other, 'other', 'Other (transitions or not tagged)')}</div>
+    ${opt.compact ? '' : `<div class="bal-foot small">${opt.foot || ''}</div>`}</div>`;
+}
+
 // ---------- Report: a shareable summary of one observation, made on this device ----------
 const mins = sec => { const m = Math.round(sec / 60); return `${m} minute${m === 1 ? '' : 's'}`; };
 function longestGapAt(lesson) { // where the longest stretch without a check for understanding falls
@@ -1242,6 +1257,7 @@ function longestGapAt(lesson) { // where the longest stretch without a check for
 function keyPoints(lesson, m) {
   const out = [], timed = lesson.cats.filter(c => c.kind === 'timed');
   const talkNames = timed.filter(c => c.talk).map(c => (c.short || c.name).toLowerCase());
+  if (m.hasWork) out.push(`The balance was <b>${pct(m.talkPct)} teacher talk to ${pct(m.workPct)} independent work</b>${1 - m.talkPct - m.workPct > 0.02 ? `, with ${pct(Math.max(0, 1 - m.talkPct - m.workPct))} on transitions or not tagged` : ''}.`);
   if (m.hasWork) out.push(`Students were working independently for ${mins(m.workSec)}: <b>${pct(m.workPct)}</b> of the ${mins(m.D)}.${m.workRun >= 60 ? ` The longest unbroken stretch was ${mins(m.workRun)}, from ${fmtClock(m.workRunFrom)}.` : ''}`);
   else out.push(`The lesson lasted ${mins(m.D)}.`);
   if (m.uncodedPct > 0.05) out.push(`${pct(m.uncodedPct)} of the lesson was not tagged.`);
@@ -1285,10 +1301,10 @@ function reportHTML(lesson) {
     </header>
     ${lesson.nextSteps ? `<section class="rp-block rp-next"><h2>Next steps</h2><p>${esc(lesson.nextSteps).replace(/\n/g, '<br>')}</p></section>` : ''}
     <section class="rp-block"><h2>At a glance</h2><ul class="rp-points">${keyPoints(lesson, m).map(x => `<li>${x}</li>`).join('')}</ul></section>
+    <div class="stat rp-bal">${balanceHTML(m.talkPct, m.hasWork ? m.workPct : 0, { foot: `${fmtDur(m.talkSec)} teacher talk · ${fmtDur(m.workSec)} independent · ${fmtDur(m.D)} lesson` })}</div>
     <div class="stats-row rp-stats">
-      ${m.hasWork ? `<div class="stat rp-hero"><div class="k">${svgIcon('pencil')} Independent work</div><div class="v">${pct(m.workPct)}</div></div>
-      <div class="stat"><div class="k">${svgIcon('timer')} Longest stretch</div><div class="v">${fmtDur(m.workRun)}</div></div>` : `<div class="stat"><div class="k">${svgIcon('clock')} Lesson length</div><div class="v">${fmtDur(m.D)}</div></div>`}
-      <div class="stat"><div class="k">${svgIcon('megaphone')} Teacher talk</div><div class="v">${pct(m.talkPct)}</div></div>
+      <div class="stat"><div class="k">${svgIcon('clock')} Lesson length</div><div class="v">${fmtDur(m.D)}</div></div>
+      ${m.hasWork ? `<div class="stat"><div class="k">${svgIcon('timer')} Longest independent stretch</div><div class="v">${fmtDur(m.workRun)}</div></div>` : ''}
       ${m.by.cfu ? `<div class="stat"><div class="k">${svgIcon('check')} Checks per hour</div><div class="v">${fmtRate(m.by.cfu.perHour)}</div></div>` : ''}
     </div>
     <section class="rp-block"><h2>How the lesson unfolded</h2>${legendHTML(timed.filter(c => m.by[c.id].sec))}${timelineHTML(lesson)}</section>
@@ -1381,9 +1397,7 @@ function planSummaryHTML(plan) {
   const gapWarn = pm.gap != null && pm.gap >= 15 * 60;
   const timed = plan.cats.filter(c => c.kind === 'timed' && pm.by[c.id]);
   return `<div class="stats-row plan-stats">
-      <div class="stat"><div class="k">${svgIcon('clock')} Lesson length</div><div class="v">${fmtDur(pm.D)}</div></div>
-      <div class="stat accent"><div class="k">${svgIcon('pencil')} Independent work</div><div class="v">${pct(pm.workPct)}</div><div class="meter"><i style="width:${(pm.workPct * 100).toFixed(1)}%"></i></div></div>
-      <div class="stat"><div class="k">${svgIcon('megaphone')} Teacher talk</div><div class="v">${pct(pm.talkPct)}</div></div>
+      <div class="stat hero-bal"><div class="k">Planned balance</div>${balanceHTML(pm.talkPct, pm.workPct, { foot: `${fmtDur(pm.D)} lesson` })}</div>
       <div class="stat"><div class="k">${svgIcon('check')} Checks per hour</div><div class="v">${fmtRate(pm.perHour)}</div><div class="small muted">${pm.checks} planned</div></div>
       <div class="stat${gapWarn ? ' warn' : ''}"><div class="k">${svgIcon('hourglass')} Longest gap</div><div class="v">${pm.gap == null ? '–' : fmtDur(pm.gap)}</div>${gapWarn ? `<div class="small">No check from ${fmtClock(pm.gapFrom)} to ${fmtClock(pm.gapFrom + pm.gap)}</div>` : ''}</div>
       <div class="stat"><div class="k">${svgIcon('eye')} Class visibility per check</div><div class="v">${pm.visibility == null ? '–' : Math.round(pm.visibility) + '%'}</div>${pm.unplannedKind > 0 ? `<div class="small muted">${pm.unplannedKind} check${pm.unplannedKind === 1 ? '' : 's'} with no strategy chosen</div>` : ''}</div>
@@ -1393,7 +1407,7 @@ function planSummaryHTML(plan) {
 }
 
 const planStripHTML = plan => { const pm = planMetrics(plan);
-  return `<span><b>${fmtDur(pm.D)}</b></span><span>Independent <b>${pct(pm.workPct)}</b></span><span>Talk <b>${pct(pm.talkPct)}</b></span><span>Checks <b>${fmtRate(pm.perHour)}/h</b></span><span class="${pm.gap >= 900 ? 'warn' : ''}">Gap <b>${pm.gap == null ? '–' : fmtDur(pm.gap)}</b></span>`; };
+  return `<span><b>${fmtDur(pm.D)}</b></span><span>Talk <b>${pct(pm.talkPct)}</b> to independent <b>${pct(pm.workPct)}</b></span><span>Checks <b>${fmtRate(pm.perHour)}/h</b></span><span class="${pm.gap >= 900 ? 'warn' : ''}">Gap <b>${pm.gap == null ? '–' : fmtDur(pm.gap)}</b></span>`; };
 function viewPlans() {
   const plans = loadPlans().sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
   app().innerHTML = `
@@ -1404,7 +1418,7 @@ function viewPlans() {
         <div class="lc-head"><h3>${esc(p.title)}</h3></div>
         <div class="lc-meta">${[p.group, p.subject, `${p.phases.length} phase${p.phases.length === 1 ? '' : 's'}`].filter(Boolean).map(esc).join(' · ')}</div>
         <div class="minibar">${pm.blocks.filter(b => b.end > b.start).map(b => `<i style="left:${(100 * b.start / (pm.D || 1)).toFixed(2)}%;width:${(100 * (b.end - b.start) / (pm.D || 1)).toFixed(2)}%;background:${colorOf(b.c)}"></i>`).join('')}</div>
-        <div class="lc-stats"><div class="lead"><span>Independent</span><b>${pct(pm.workPct)}</b></div><div><span>Teacher talk</span><b>${pct(pm.talkPct)}</b></div><div><span>Checks/hour</span><b>${fmtRate(pm.perHour)}</b></div></div></a>
+        <div class="lc-bal"><span><i class="bk talk"></i>Talk <b>${pct(pm.talkPct)}</b></span>${balanceHTML(pm.talkPct, pm.workPct, { compact: true })}<span><b>${pct(pm.workPct)}</b> Independent<i class="bk work"></i></span></div><div class="lc-stats"><div><span>Length</span><b>${fmtDur(pm.D)}</b></div><div><span>Checks/hour</span><b>${fmtRate(pm.perHour)}</b></div></div></a>
         <div class="plan-actions"><a class="btn small-btn" href="#/plan/${p.id}">Edit</a><a class="btn primary small-btn" href="#/new?plan=${p.id}">Observe</a></div></article>`; }).join('')}</div>`
     : `<div class="empty-state"><img src="logo-mark.svg" alt="" width="96" height="96"><h2>Plan your first lesson</h2>
         <p>Lay the lesson out as phases: Do Now, explanation, modelling, independent work and so on. Add the checks for understanding you plan in each phase. You'll see teacher talk, students working, checks per hour and the longest gap without a check as you go.</p></div>`}`;
@@ -1504,8 +1518,8 @@ function planVsActualHTML(lesson, m) {
       <p class="small muted" style="margin:6px 0 0">Marks above each bar are checks for understanding.</p></div>
     <div class="card scroll-x"><table class="data pva"><thead><tr><th>Measure</th><th>Planned</th><th>Happened</th><th>Difference</th></tr></thead><tbody>
       ${row('Lesson length', pm.D, m.D, dur, dur)}
+      ${row('<b>Teacher talk</b>', pm.talkPct, m.talkPct, pct, pp)}
       ${row('<b>Independent work</b>', pm.workPct, m.workPct, pct, pp)}
-      ${row('Teacher talk', pm.talkPct, m.talkPct, pct, pp)}
       ${row('Checks for understanding', pm.checks, st.total, String, num)}
       ${row('Checks per hour', pm.perHour, m.by.cfu?.perHour || 0, fmtRate, num)}
       ${pm.gap != null && st.longestGap != null ? row('Longest gap without a check', pm.gap, st.longestGap, dur, dur) : ''}
