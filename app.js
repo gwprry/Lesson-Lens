@@ -6,12 +6,10 @@
 const DEFAULT_CATS = [
   { id: 'entry', name: 'Entry routine / Do Now', short: 'Do Now', icon: 'clipboard', kind: 'timed', talk: false, work: true,
     desc: 'A task is waiting as students arrive. An established routine: students start without you teaching.' },
-  { id: 'explain', name: 'Whole-class explanation', short: 'Explanation', icon: 'board', kind: 'timed', talk: true,
-    desc: 'You are explaining to the whole class.' },
+  { id: 'explain', name: 'Explanation & questioning', short: 'Explain & ask', icon: 'board', kind: 'timed', talk: true,
+    desc: 'You are leading the whole class: explaining, questioning or discussing. Students are listening or answering, not working on their own.' },
   { id: 'model', name: 'Modelling / worked example', short: 'Modelling', icon: 'pencil', kind: 'timed', talk: true,
     desc: 'You are showing how: thinking aloud, a worked example or a live demonstration.' },
-  { id: 'question', name: 'Questioning & discussion', short: 'Questioning', icon: 'question', kind: 'timed', talk: false,
-    desc: 'Whole-class back-and-forth: questions, answers and discussion.' },
   { id: 'scan', name: 'Independent work: scanning the room', short: 'Scanning room', icon: 'eye', kind: 'timed', talk: false, work: true,
     desc: 'The task is set. You have stepped back and are watching the whole room: who is on task, learning and engaged, and what to do next.' },
   { id: 'tables', name: 'Independent work: at tables', short: 'At tables', icon: 'desk', kind: 'timed', talk: false, work: true,
@@ -153,6 +151,20 @@ function loadCats() {
   try { // one-off: the button set was redesigned with Greg (Dec 2026), so saved buttons move to the new set
     if (!localStorage.getItem('obs.migr.buttons2')) { localStorage.removeItem('obs.cats'); localStorage.setItem('obs.migr.buttons2', '1'); }
   } catch (e) {}
+  try { // one-off (Dec 2026): Explanation and Questioning became one teacher-led button
+    if (!localStorage.getItem('obs.migr.merge1')) {
+      const c = JSON.parse(localStorage.getItem('obs.cats'));
+      if (Array.isArray(c)) {
+        const out = c.filter(x => x.id !== 'question');
+        const ex = out.find(x => x.id === 'explain'); const d = DEFAULT_CATS.find(x => x.id === 'explain');
+        if (ex && /^Whole-class explanation$/i.test(ex.name)) Object.assign(ex, { name: d.name, short: d.short, desc: d.desc });
+        localStorage.setItem('obs.cats', JSON.stringify(out));
+      }
+      const ps = JSON.parse(localStorage.getItem('obs.plans') || '[]');
+      if (Array.isArray(ps) && ps.length) { for (const pl of ps) { for (const ph of pl.phases || []) if (ph.cat === 'question') ph.cat = 'explain'; if (pl.cats) pl.cats = pl.cats.filter(x => x.id !== 'question'); } localStorage.setItem('obs.plans', JSON.stringify(ps)); }
+      localStorage.setItem('obs.migr.merge1', '1');
+    }
+  } catch (e) {}
   try { // one-off: cold call and whiteboards became CFU strategies chosen after the lesson (Dec 2026)
     if (!localStorage.getItem('obs.migr.cfu1')) {
       const c = JSON.parse(localStorage.getItem('obs.cats'));
@@ -166,8 +178,12 @@ function loadCats() {
 function saveCats(cats) { localStorage.setItem('obs.cats', JSON.stringify(withSlots(cats))); }
 function withSlots(cats) {
   // Keep a fixed colour slot per timed category (by order), so a colour always follows the same activity.
-  let n = 0;
-  return cats.map(c => c.kind === 'timed' ? { ...c, slot: ++n } : { ...c, slot: undefined });
+  // Built-in activities always keep their own colour (questioning's old slot stays free after the merge); others fill free slots.
+  const FIXED = { entry: 1, explain: 2, model: 3, question: 4, scan: 5, tables: 6, group: 7, transition: 8 };
+  const used = new Set(), out = cats.map(c => ({ ...c, slot: undefined }));
+  for (const c of out) if (c.kind === 'timed' && FIXED[c.id] && !used.has(FIXED[c.id])) { c.slot = FIXED[c.id]; used.add(c.slot); }
+  for (const c of out) if (c.kind === 'timed' && !c.slot) { let k = 1; while (used.has(k) && k <= 8) k++; c.slot = k <= 8 ? k : ((used.size % 8) + 1); used.add(c.slot); }
+  return out;
 }
 const colorOf = c => c && c.slot ? `var(--s${c.slot})` : 'var(--text-2)';
 
@@ -273,7 +289,16 @@ function metrics(lesson) {
   const hours = D / 3600;
   for (const k in by) { by[k].pct = D ? by[k].sec / D : 0; by[k].perHour = hours ? by[k].count / hours : 0; }
   const scan = by.scan?.sec || 0, tables = by.tables?.sec || 0;
-  return { D, by, talkSec: talk, talkPct: D ? talk / D : 0, workSec: work, workPct: D ? work / D : 0,
+  // Longest unbroken stretch of independent work (back-to-back independent activities join up).
+  let runBest = 0, runStart = null, runEnd = null, bestFrom = 0;
+  for (const s of [...lesson.segments].sort((a, b) => a.start - b.start)) {
+    const w = lesson.cats.find(c => c.id === s.cat)?.work; const e = Math.min(s.end ?? D, D);
+    if (w && runEnd != null && s.start - runEnd <= 5) runEnd = Math.max(runEnd, e);
+    else if (w) { runStart = s.start; runEnd = e; }
+    else { runStart = runEnd = null; }
+    if (runStart != null && runEnd - runStart > runBest) { runBest = runEnd - runStart; bestFrom = runStart; }
+  }
+  return { D, by, workRun: runBest, workRunFrom: bestFrom, talkSec: talk, talkPct: D ? talk / D : 0, workSec: work, workPct: D ? work / D : 0,
     hasWork: lesson.cats.some(c => c.work), scanShare: scan + tables ? scan / (scan + tables) : null, uncoded: Math.max(0, D - coded), uncodedPct: D ? Math.max(0, D - coded) / D : 0 };
 }
 
@@ -352,7 +377,7 @@ async function viewHome() {
         <div class="lc-chips">${chip}${status}</div>
         ${miniBarHTML(l)}
         <div class="lc-stats">
-          <div><span>Length</span><b>${fmtDur(m.D)}</b></div>
+          <div class="lead"><span>Independent</span><b>${m.hasWork ? pct(m.workPct) : '–'}</b></div>
           <div><span>Teacher talk</span><b>${pct(m.talkPct)}</b></div>
           ${cfu ? `<div><span>${esc(cfu.short)}/hour</span><b>${fmtRate(m.by[cfu.id]?.perHour || 0)}</b></div>` : ''}
         </div>
@@ -984,6 +1009,7 @@ async function viewLesson(id) {
   const timed = lesson.cats.filter(c => c.kind === 'timed'), counts = lesson.cats.filter(c => c.kind === 'count');
   const cfu = counts.find(c => c.id === 'cfu') || counts[0];
   const talkNames = timed.filter(c => c.talk).map(c => c.short || c.name).join(', ') || 'none set';
+  const workNames = timed.filter(c => c.work).map(c => c.short || c.name).join(', ') || 'none set';
   const maxPct = Math.max(0.0001, ...timed.map(c => m.by[c.id].pct), m.uncodedPct);
   const barRows = [...timed.map(c => ({ label: c.short || c.name, icon: catIco(c), value: m.by[c.id].pct, text: `${pct(m.by[c.id].pct)} · ${fmtDur(m.by[c.id].sec)}`, color: colorOf(c), tip: `${c.name}: ${fmtDur(m.by[c.id].sec)} (${pct(m.by[c.id].pct)} of lesson)` })),
     ...(m.uncoded > 1 ? [{ label: 'Not coded', value: m.uncodedPct, text: `${pct(m.uncodedPct)} · ${fmtDur(m.uncoded)}`, color: 'var(--text-2)' }] : [])];
@@ -1001,13 +1027,12 @@ async function viewLesson(id) {
       <button class="btn danger" id="delBtn">Delete</button>
     </div>
     <div class="stats-row">
-      <div class="stat"><div class="k">${svgIcon('clock')} Lesson length</div><div class="v">${fmtDur(m.D)}</div></div>
-      <div class="stat accent" data-tip="Counts as teacher talk: ${esc(talkNames)}"><div class="k">${svgIcon('megaphone')} Teacher talk</div><div class="v">${pct(m.talkPct)}</div><div class="meter"><i style="width:${(m.talkPct * 100).toFixed(1)}%"></i></div></div>
+      ${m.hasWork ? `<div class="stat accent hero" data-tip="Counts as independent work: ${esc(workNames)}"><div class="k">${svgIcon('pencil')} Independent work</div><div class="v">${pct(m.workPct)}</div><div class="meter"><i style="width:${(m.workPct * 100).toFixed(1)}%"></i></div><div class="small">${fmtDur(m.workSec)} of ${fmtDur(m.D)}</div></div>` : ''}
+      ${m.hasWork ? `<div class="stat" data-tip="The longest time students worked without a break for whole-class teaching or transition."><div class="k">${svgIcon('timer')} Longest independent stretch</div><div class="v">${m.workRun ? fmtDur(m.workRun) : '–'}</div>${m.workRun ? `<div class="small muted">from ${fmtClock(m.workRunFrom)}</div>` : ''}</div>` : ''}
+      <div class="stat" data-tip="Counts as teacher talk: ${esc(talkNames)}"><div class="k">${svgIcon('megaphone')} Teacher talk</div><div class="v">${pct(m.talkPct)}</div></div>
       ${cfu ? `<div class="stat"><div class="k">${catIco(cfu)} ${esc(cfu.short || cfu.name)} per hour</div><div class="v">${fmtRate(m.by[cfu.id].perHour)}</div></div>` : ''}
-      ${m.hasWork ? `<div class="stat" data-tip="Students working: ${esc(timed.filter(c => c.work).map(c => c.short || c.name).join(', '))}"><div class="k">${svgIcon('pencil')} Students working</div><div class="v">${pct(m.workPct)}</div></div>`
-        : `<div class="stat"><div class="k">${svgIcon('tag')} Time coded</div><div class="v">${pct(1 - m.uncodedPct)}</div></div>`}
     </div>
-    <p class="muted small">Teacher talk counts: ${esc(talkNames)}. Change this in Settings.</p>
+    <p class="muted small">Lesson length ${fmtDur(m.D)}. Independent work counts: ${esc(workNames)}. Teacher talk counts: ${esc(talkNames)}. Change these in Settings.</p>
     <div class="card"><h2 class="card-title">Lesson timeline</h2>${legendHTML(timed)}${timelineHTML(lesson)}</div>
     ${splitHTML(lesson, m)}
     ${planVsActualHTML(lesson, m)}
@@ -1113,7 +1138,7 @@ function lessonCSV(l) {
   for (const c of commentsOf(l)) rows.push([...base, 'comment', '', c.t == null ? '' : c.t.toFixed(1), '', '', '', c.text]);
   if (l.reflection) rows.push([...base, 'reflection', '', '', '', '', '', l.reflection]);
   rows.push([]); rows.push(['summary', 'value']);
-  rows.push(['lesson_length_seconds', m.D.toFixed(0)]); rows.push(['teacher_talk_percent', (m.talkPct * 100).toFixed(1)]); rows.push(['students_working_percent', (m.workPct * 100).toFixed(1)]);
+  rows.push(['lesson_length_seconds', m.D.toFixed(0)]); rows.push(['teacher_talk_percent', (m.talkPct * 100).toFixed(1)]); rows.push(['independent_work_percent', (m.workPct * 100).toFixed(1)]);
   if (m.scanShare != null) rows.push(['independent_time_scanning_percent', (m.scanShare * 100).toFixed(1)]);
   const st = cfuStats(l);
   rows.push(['class_size', st.n]);
@@ -1146,10 +1171,10 @@ async function viewCompare(ids) {
   app().innerHTML = `
     <section class="page-head"><div><a class="back" href="#/">← Lessons</a><h1>Compare lessons</h1>
     <p class="sub">${lessons.map(l => `${esc(l.title)} (${fmtDate(l.createdAt)})`).join(' · ')}</p></div></section>
+    ${ms.some(m => m.hasWork) ? `<div class="card hero-card"><h2 class="card-title">Independent work, % of lesson</h2>
+      ${hbarsSVG(lessons.map((l, i) => ({ label: label(l), value: ms[i].workPct, text: `${pct(ms[i].workPct)} · ${fmtDur(ms[i].workSec)}`, tip: `${l.title}: longest unbroken stretch ${fmtDur(ms[i].workRun)}`, color: 'var(--primary)' })), Math.max(0.0001, ...ms.map(m => m.workPct)), { label: 'Independent work' })}</div>` : ''}
     <div class="card"><h2 class="card-title">Teacher talk, % of lesson</h2>
-      ${hbarsSVG(lessons.map((l, i) => ({ label: label(l), value: ms[i].talkPct, text: `${pct(ms[i].talkPct)} · ${fmtDur(ms[i].talkSec)}`, color: 'var(--primary)' })), talkMax, { labelW: 330, label: 'Teacher talk' })}</div>
-    ${ms.some(m => m.hasWork) ? `<div class="card"><h2 class="card-title">Students working, % of lesson</h2>
-      ${hbarsSVG(lessons.map((l, i) => ({ label: label(l), value: ms[i].workPct, text: `${pct(ms[i].workPct)} · ${fmtDur(ms[i].workSec)}`, color: 'var(--accent)' })), Math.max(0.0001, ...ms.map(m => m.workPct)), { label: 'Students working' })}</div>` : ''}
+      ${hbarsSVG(lessons.map((l, i) => ({ label: label(l), value: ms[i].talkPct, text: `${pct(ms[i].talkPct)} · ${fmtDur(ms[i].talkSec)}`, color: 'var(--accent)' })), talkMax, { labelW: 330, label: 'Teacher talk' })}</div>
     ${ms.some(m => m.scanShare != null) ? `<div class="card"><h2 class="card-title">Independent time spent scanning the room (not at tables)</h2>
       ${hbarsSVG(lessons.map((l, i) => ({ label: label(l), value: ms[i].scanShare || 0, text: ms[i].scanShare == null ? 'no independent work' : pct(ms[i].scanShare), color: 'var(--accent-2)' })), 1, { label: 'Scanning share' })}</div>` : ''}
     ${cfuCompareHTML(lessons, label)}
@@ -1160,8 +1185,9 @@ async function viewCompare(ids) {
     <h2>All figures</h2>
     <div class="card scroll-x"><table class="data"><thead><tr><th>Measure</th>${lessons.map(l => `<th>${esc(trunc(l.title, 20))}</th>`).join('')}</tr></thead><tbody>
       <tr><td>Lesson length</td>${ms.map(m => `<td>${fmtDur(m.D)}</td>`).join('')}</tr>
-      <tr><td><b>Teacher talk</b></td>${ms.map(m => `<td><b>${pct(m.talkPct)}</b></td>`).join('')}</tr>
-      <tr><td><b>Students working</b></td>${ms.map(m => `<td><b>${m.hasWork ? pct(m.workPct) : '–'}</b></td>`).join('')}</tr>
+      <tr><td><b>Independent work</b></td>${ms.map(m => `<td><b>${m.hasWork ? pct(m.workPct) : '–'}</b></td>`).join('')}</tr>
+      <tr><td>Longest independent stretch</td>${ms.map(m => `<td>${m.hasWork ? fmtDur(m.workRun) : '–'}</td>`).join('')}</tr>
+      <tr><td>Teacher talk</td>${ms.map(m => `<td>${pct(m.talkPct)}</td>`).join('')}</tr>
       <tr><td>Independent time scanning the room</td>${ms.map(m => `<td>${m.scanShare == null ? '–' : pct(m.scanShare)}</td>`).join('')}</tr>
       ${timed.map(c => `<tr><td><span class="swatch" style="background:${colorOf(c)}"></span>${esc(c.name)}</td>${ms.map(m => `<td>${pct(m.by[c.id]?.pct || 0)}</td>`).join('')}</tr>`).join('')}
       <tr><td>Not coded</td>${ms.map(m => `<td>${pct(m.uncodedPct)}</td>`).join('')}</tr>
@@ -1175,7 +1201,7 @@ async function viewCompare(ids) {
   $('#dlCmp').onclick = () => {
     const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = [['measure', ...lessons.map(l => l.title)], ['date', ...lessons.map(l => new Date(l.createdAt).toISOString().slice(0, 10))],
-      ['lesson_length_minutes', ...ms.map(m => (m.D / 60).toFixed(1))], ['teacher_talk_percent', ...ms.map(m => (m.talkPct * 100).toFixed(1))], ['students_working_percent', ...ms.map(m => (m.workPct * 100).toFixed(1))],
+      ['lesson_length_minutes', ...ms.map(m => (m.D / 60).toFixed(1))], ['teacher_talk_percent', ...ms.map(m => (m.talkPct * 100).toFixed(1))], ['independent_work_percent', ...ms.map(m => (m.workPct * 100).toFixed(1))],
       ['independent_time_scanning_percent', ...ms.map(m => m.scanShare == null ? '' : (m.scanShare * 100).toFixed(1))],
       ...timed.map(c => [`${c.name} percent`, ...ms.map(m => ((m.by[c.id]?.pct || 0) * 100).toFixed(1))]),
       ...counts.map(c => [`${c.name} per hour`, ...ms.map(m => (m.by[c.id]?.perHour || 0).toFixed(2))]),
@@ -1216,9 +1242,10 @@ function longestGapAt(lesson) { // where the longest stretch without a check for
 function keyPoints(lesson, m) {
   const out = [], timed = lesson.cats.filter(c => c.kind === 'timed');
   const talkNames = timed.filter(c => c.talk).map(c => (c.short || c.name).toLowerCase());
-  out.push(`The lesson lasted ${mins(m.D)}.${m.uncodedPct > 0.05 ? ` ${pct(m.uncodedPct)} of it was not tagged.` : ''}`);
-  if (talkNames.length) out.push(`The teacher was talking to the class (${talkNames.join(' or ')}) for ${mins(m.talkSec)}: <b>${pct(m.talkPct)}</b> of the lesson.`);
-  if (m.hasWork) out.push(`Students were working for ${mins(m.workSec)}: <b>${pct(m.workPct)}</b> of the lesson.`);
+  if (m.hasWork) out.push(`Students were working independently for ${mins(m.workSec)}: <b>${pct(m.workPct)}</b> of the ${mins(m.D)}.${m.workRun >= 60 ? ` The longest unbroken stretch was ${mins(m.workRun)}, from ${fmtClock(m.workRunFrom)}.` : ''}`);
+  else out.push(`The lesson lasted ${mins(m.D)}.`);
+  if (m.uncodedPct > 0.05) out.push(`${pct(m.uncodedPct)} of the lesson was not tagged.`);
+  if (talkNames.length) out.push(`The teacher was leading the whole class (${talkNames.join(' or ')}) for ${mins(m.talkSec)}: <b>${pct(m.talkPct)}</b> of the lesson.`);
   if (m.scanShare != null) out.push(`During independent work the teacher spent <b>${pct(m.scanShare)}</b> of the time stepping back and scanning the room, and ${pct(1 - m.scanShare)} at tables.`);
   const top = timed.filter(c => m.by[c.id]?.sec).sort((a, b) => m.by[b.id].sec - m.by[a.id].sec)[0];
   if (top) out.push(`The longest single activity overall was ${esc(top.name.toLowerCase())}, at ${mins(m.by[top.id].sec)} (${pct(m.by[top.id].pct)}).`);
@@ -1236,7 +1263,7 @@ function keyPoints(lesson, m) {
     }
   }
   for (const c of lesson.cats.filter(c => c.kind === 'count' && c.id !== 'cfu')) { const n = m.by[c.id]?.count || 0; if (n) out.push(`${esc(c.name)}: ${n} (${fmtRate(m.by[c.id].perHour)} an hour).`); }
-  if (lesson.plan && lesson.plan.phases?.length) { const pm = planMetrics(lesson.plan); out.push(`The plan had teacher talk at ${pct(pm.talkPct)} and ${pm.checks} checks for understanding; the lesson had ${pct(m.talkPct)} and ${lesson.marks.filter(k => k.cat === 'cfu').length}.`); }
+  if (lesson.plan && lesson.plan.phases?.length) { const pm = planMetrics(lesson.plan); out.push(`The plan had independent work at ${pct(pm.workPct)} (it was ${pct(m.workPct)}), teacher talk at ${pct(pm.talkPct)} and ${pm.checks} checks for understanding; the lesson had ${pct(m.talkPct)} and ${lesson.marks.filter(k => k.cat === 'cfu').length}.`); }
   return out;
 }
 function reportHTML(lesson) {
@@ -1259,9 +1286,9 @@ function reportHTML(lesson) {
     ${lesson.nextSteps ? `<section class="rp-block rp-next"><h2>Next steps</h2><p>${esc(lesson.nextSteps).replace(/\n/g, '<br>')}</p></section>` : ''}
     <section class="rp-block"><h2>At a glance</h2><ul class="rp-points">${keyPoints(lesson, m).map(x => `<li>${x}</li>`).join('')}</ul></section>
     <div class="stats-row rp-stats">
-      <div class="stat"><div class="k">${svgIcon('clock')} Lesson length</div><div class="v">${fmtDur(m.D)}</div></div>
+      ${m.hasWork ? `<div class="stat rp-hero"><div class="k">${svgIcon('pencil')} Independent work</div><div class="v">${pct(m.workPct)}</div></div>
+      <div class="stat"><div class="k">${svgIcon('timer')} Longest stretch</div><div class="v">${fmtDur(m.workRun)}</div></div>` : `<div class="stat"><div class="k">${svgIcon('clock')} Lesson length</div><div class="v">${fmtDur(m.D)}</div></div>`}
       <div class="stat"><div class="k">${svgIcon('megaphone')} Teacher talk</div><div class="v">${pct(m.talkPct)}</div></div>
-      ${m.hasWork ? `<div class="stat"><div class="k">${svgIcon('pencil')} Students working</div><div class="v">${pct(m.workPct)}</div></div>` : ''}
       ${m.by.cfu ? `<div class="stat"><div class="k">${svgIcon('check')} Checks per hour</div><div class="v">${fmtRate(m.by.cfu.perHour)}</div></div>` : ''}
     </div>
     <section class="rp-block"><h2>How the lesson unfolded</h2>${legendHTML(timed.filter(c => m.by[c.id].sec))}${timelineHTML(lesson)}</section>
@@ -1319,7 +1346,7 @@ const getPlan = id => loadPlans().find(p => p.id === id);
 function putPlan(plan) { const ps = loadPlans(); const i = ps.findIndex(p => p.id === plan.id); plan.updatedAt = Date.now(); if (i >= 0) ps[i] = plan; else ps.unshift(plan); savePlans(ps); }
 function newPlan() {
   const cats = loadCats(); const has = id => cats.some(c => c.id === id && c.kind === 'timed');
-  const starter = [['entry', 5, 0], ['explain', 8, 1], ['model', 6, 1], ['question', 6, 2], ['scan', 15, 2], ['transition', 3, 0]].filter(x => has(x[0]));
+  const starter = [['entry', 5, 0], ['explain', 12, 2], ['model', 6, 1], ['scan', 17, 2], ['transition', 3, 0]].filter(x => has(x[0]));
   return { id: uid(), createdAt: Date.now(), title: 'New lesson plan', teacher: '', group: '', subject: '', classSize: +localStorage.getItem('obs.classSize') || DEFAULT_CLASS_SIZE,
     cats, phases: starter.map(([cat, min, checks]) => ({ cat, min, checks, strategy: '', note: '' })) };
 }
@@ -1355,8 +1382,8 @@ function planSummaryHTML(plan) {
   const timed = plan.cats.filter(c => c.kind === 'timed' && pm.by[c.id]);
   return `<div class="stats-row plan-stats">
       <div class="stat"><div class="k">${svgIcon('clock')} Lesson length</div><div class="v">${fmtDur(pm.D)}</div></div>
-      <div class="stat accent"><div class="k">${svgIcon('megaphone')} Teacher talk</div><div class="v">${pct(pm.talkPct)}</div><div class="meter"><i style="width:${(pm.talkPct * 100).toFixed(1)}%"></i></div></div>
-      <div class="stat"><div class="k">${svgIcon('pencil')} Students working</div><div class="v">${pct(pm.workPct)}</div></div>
+      <div class="stat accent"><div class="k">${svgIcon('pencil')} Independent work</div><div class="v">${pct(pm.workPct)}</div><div class="meter"><i style="width:${(pm.workPct * 100).toFixed(1)}%"></i></div></div>
+      <div class="stat"><div class="k">${svgIcon('megaphone')} Teacher talk</div><div class="v">${pct(pm.talkPct)}</div></div>
       <div class="stat"><div class="k">${svgIcon('check')} Checks per hour</div><div class="v">${fmtRate(pm.perHour)}</div><div class="small muted">${pm.checks} planned</div></div>
       <div class="stat${gapWarn ? ' warn' : ''}"><div class="k">${svgIcon('hourglass')} Longest gap</div><div class="v">${pm.gap == null ? '–' : fmtDur(pm.gap)}</div>${gapWarn ? `<div class="small">No check from ${fmtClock(pm.gapFrom)} to ${fmtClock(pm.gapFrom + pm.gap)}</div>` : ''}</div>
       <div class="stat"><div class="k">${svgIcon('eye')} Class visibility per check</div><div class="v">${pm.visibility == null ? '–' : Math.round(pm.visibility) + '%'}</div>${pm.unplannedKind > 0 ? `<div class="small muted">${pm.unplannedKind} check${pm.unplannedKind === 1 ? '' : 's'} with no strategy chosen</div>` : ''}</div>
@@ -1366,7 +1393,7 @@ function planSummaryHTML(plan) {
 }
 
 const planStripHTML = plan => { const pm = planMetrics(plan);
-  return `<span><b>${fmtDur(pm.D)}</b></span><span>Talk <b>${pct(pm.talkPct)}</b></span><span>Working <b>${pct(pm.workPct)}</b></span><span>Checks <b>${fmtRate(pm.perHour)}/h</b></span><span class="${pm.gap >= 900 ? 'warn' : ''}">Gap <b>${pm.gap == null ? '–' : fmtDur(pm.gap)}</b></span>`; };
+  return `<span><b>${fmtDur(pm.D)}</b></span><span>Independent <b>${pct(pm.workPct)}</b></span><span>Talk <b>${pct(pm.talkPct)}</b></span><span>Checks <b>${fmtRate(pm.perHour)}/h</b></span><span class="${pm.gap >= 900 ? 'warn' : ''}">Gap <b>${pm.gap == null ? '–' : fmtDur(pm.gap)}</b></span>`; };
 function viewPlans() {
   const plans = loadPlans().sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
   app().innerHTML = `
@@ -1377,7 +1404,7 @@ function viewPlans() {
         <div class="lc-head"><h3>${esc(p.title)}</h3></div>
         <div class="lc-meta">${[p.group, p.subject, `${p.phases.length} phase${p.phases.length === 1 ? '' : 's'}`].filter(Boolean).map(esc).join(' · ')}</div>
         <div class="minibar">${pm.blocks.filter(b => b.end > b.start).map(b => `<i style="left:${(100 * b.start / (pm.D || 1)).toFixed(2)}%;width:${(100 * (b.end - b.start) / (pm.D || 1)).toFixed(2)}%;background:${colorOf(b.c)}"></i>`).join('')}</div>
-        <div class="lc-stats"><div><span>Length</span><b>${fmtDur(pm.D)}</b></div><div><span>Teacher talk</span><b>${pct(pm.talkPct)}</b></div><div><span>Checks/hour</span><b>${fmtRate(pm.perHour)}</b></div></div></a>
+        <div class="lc-stats"><div class="lead"><span>Independent</span><b>${pct(pm.workPct)}</b></div><div><span>Teacher talk</span><b>${pct(pm.talkPct)}</b></div><div><span>Checks/hour</span><b>${fmtRate(pm.perHour)}</b></div></div></a>
         <div class="plan-actions"><a class="btn small-btn" href="#/plan/${p.id}">Edit</a><a class="btn primary small-btn" href="#/new?plan=${p.id}">Observe</a></div></article>`; }).join('')}</div>`
     : `<div class="empty-state"><img src="logo-mark.svg" alt="" width="96" height="96"><h2>Plan your first lesson</h2>
         <p>Lay the lesson out as phases: Do Now, explanation, modelling, independent work and so on. Add the checks for understanding you plan in each phase. You'll see teacher talk, students working, checks per hour and the longest gap without a check as you go.</p></div>`}`;
@@ -1477,8 +1504,8 @@ function planVsActualHTML(lesson, m) {
       <p class="small muted" style="margin:6px 0 0">Marks above each bar are checks for understanding.</p></div>
     <div class="card scroll-x"><table class="data pva"><thead><tr><th>Measure</th><th>Planned</th><th>Happened</th><th>Difference</th></tr></thead><tbody>
       ${row('Lesson length', pm.D, m.D, dur, dur)}
-      ${row('<b>Teacher talk</b>', pm.talkPct, m.talkPct, pct, pp)}
-      ${row('<b>Students working</b>', pm.workPct, m.workPct, pct, pp)}
+      ${row('<b>Independent work</b>', pm.workPct, m.workPct, pct, pp)}
+      ${row('Teacher talk', pm.talkPct, m.talkPct, pct, pp)}
       ${row('Checks for understanding', pm.checks, st.total, String, num)}
       ${row('Checks per hour', pm.perHour, m.by.cfu?.perHour || 0, fmtRate, num)}
       ${pm.gap != null && st.longestGap != null ? row('Longest gap without a check', pm.gap, st.longestGap, dur, dur) : ''}
@@ -1496,14 +1523,14 @@ function viewSettings() {
       <section class="page-head"><div><h1>Settings</h1><p class="sub">Choose your buttons and manage data on this device.</p></div></section>
       <div class="card">
         <h2 class="card-title">Buttons</h2>
-        <p class="muted small"><b>Timed</b> buttons measure how long something lasts (one at a time). <b>Counted</b> buttons count how often something happens. Tick "Teacher talk" or "Students working" to choose what counts towards those percentages. The guide is the one-line explanation shown under the ? button. Changes apply to new lessons; past lessons keep the buttons they were recorded with.</p>
+        <p class="muted small"><b>Timed</b> buttons measure how long something lasts (one at a time). <b>Counted</b> buttons count how often something happens. Tick "Independent work" or "Teacher talk" to choose what counts towards those percentages. Independent work is the headline figure. The guide is the one-line explanation shown under the ? button. Changes apply to new lessons; past lessons keep the buttons they were recorded with.</p>
         <div id="catList">${cats.map((c, i) => `
           <div class="cat-row" data-i="${i}">
             <span class="icon-pick"><span class="icon-prev">${catIco(c)}</span><select data-f="icon" aria-label="Icon">${ICON_CHOICES.map(k => `<option value="${k}" ${k === iconKeyOf(c) ? 'selected' : ''}>${k[0].toUpperCase() + k.slice(1)}</option>`).join('')}</select></span>
             <input type="text" value="${esc(c.name)}" data-f="name" aria-label="Name">
             <input type="text" class="short" value="${esc(c.short || '')}" data-f="short" aria-label="Short label" placeholder="Short label">
             <span class="talk small" style="${c.kind === 'timed' ? '' : 'visibility:hidden'}"><label style="font-weight:400"><input type="checkbox" data-f="talk" ${c.talk ? 'checked' : ''}> Teacher talk</label>
-              <label style="font-weight:400"><input type="checkbox" data-f="work" ${c.work ? 'checked' : ''}> Students working</label></span>
+              <label style="font-weight:400"><input type="checkbox" data-f="work" ${c.work ? 'checked' : ''}> Independent work</label></span>
             <span class="row" style="flex-wrap:nowrap">${c.kind === 'timed' ? `<span class="swatch" style="background:${colorOf(c)};width:14px;height:14px" title="Timed"></span>` : '<span class="small muted">#</span>'}
               <button class="x" data-up="${i}" aria-label="Move up" style="color:var(--text-2)">↑</button><button class="x" data-rm="${i}" aria-label="Remove">✕</button></span>
             <input type="text" class="desc" value="${esc(descOf(c))}" data-f="desc" aria-label="Guide" placeholder="Guide: what does this button mean?">
@@ -1577,10 +1604,10 @@ async function addDemoLessons() {
     return { classSize: 28, id: uid(), createdAt: Date.now() - days * 86400000, title, teacher: 'Sample', group: '8B', subject: 'Science', mode: 'live', duration: t, segments, marks: ms.sort((a, b) => a.t - b.t), cats, hasVideo: false, status: 'done', sample: true };
   };
   await DB.putLesson(mk('Sample: Photosynthesis (before coaching)', 14,
-    [['transition', 6], ['explain', 18], ['question', 4], ['explain', 9], ['tables', 10], ['scan', 2], ['explain', 6], ['transition', 5]],
+    [['transition', 6], ['explain', 31], ['tables', 10], ['scan', 2], ['explain', 6], ['transition', 5]],
     [['cfu', 5, ['does_everyone', 'cold_call', 'thumbs', 'cold_call', 'does_everyone']], ['feedback', 3], ['behaviour', 7]]));
   await DB.putLesson(mk('Sample: Respiration (after coaching)', 2,
-    [['entry', 5], ['explain', 6], ['model', 6], ['question', 5], ['scan', 12], ['tables', 5], ['group', 8], ['question', 5], ['transition', 2]],
+    [['entry', 5], ['explain', 11], ['model', 6], ['scan', 12], ['tables', 5], ['group', 8], ['explain', 5], ['transition', 2]],
     [['cfu', 14, ['whiteboards', 'cold_call', 'hinge_question', 'circulate', 'abcd_cards', 'cold_call', 'whiteboards', 'directed_questions', 'hinge_question', 'circulate', 'cold_call', 'three_wrong', '', 'exit_ticket']], ['feedback', 9], ['behaviour', 2]]));
 }
 
